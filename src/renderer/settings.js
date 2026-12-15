@@ -37,6 +37,8 @@ const inpTestSample = document.getElementById('inp-test-sample');
 const btnTestTranslate = document.getElementById('btn-test-translate');
 const btnTestSpinner = document.getElementById('btn-test-spinner');
 const btnTestText = document.getElementById('btn-test-text');
+const cacheStatsEl = document.getElementById('cache-stats');
+const btnClearCache = document.getElementById('btn-clear-cache');
 const testResult = document.getElementById('test-result');
 
 const chkAutostart = document.getElementById('chk-autostart');
@@ -131,6 +133,16 @@ function applyState(st) {
   btnDemoPreview.textContent = st.demoPreview ? '关闭预览' : '预览歌词效果';
   btnNativeShow.disabled = !st.listening;
   btnNativeHide.disabled = !st.listening;
+}
+
+async function refreshCacheStats() {
+  if (!window.vatApi || !window.vatApi.getCacheStats || !cacheStatsEl) return;
+  try {
+    const stats = await window.vatApi.getCacheStats();
+    cacheStatsEl.textContent = `翻译缓存：${stats.size || 0} 条 · 命中 ${stats.hits || 0} 次`;
+  } catch {
+    // ignore
+  }
 }
 
 async function patchConfig(patch) {
@@ -284,6 +296,7 @@ btnTestTranslate.addEventListener('click', async () => {
     });
     const res = await window.vatApi.testTranslation(inpTestSample.value);
     testResult.textContent = `译文 (${res.providerUsed}${res.cached ? ', 缓存' : ''})：${res.text}`;
+    await refreshCacheStats();
   } catch (err) {
     testResult.textContent = `测试失败：${err.message}`;
   } finally {
@@ -293,6 +306,17 @@ btnTestTranslate.addEventListener('click', async () => {
   }
 });
 
+if (btnClearCache) {
+  btnClearCache.addEventListener('click', async () => {
+    const stats = await window.vatApi.clearCache();
+    if (cacheStatsEl) {
+      cacheStatsEl.textContent = `翻译缓存：${stats.size || 0} 条 · 命中 ${stats.hits || 0} 次`;
+    }
+    testResult.classList.remove('hidden');
+    testResult.textContent = '已清空本地持久化翻译缓存';
+  });
+}
+
 window.vatApi.onConfig((cfg) => applyConfig(cfg));
 window.vatApi.onStatus((st) => applyState(st));
 
@@ -300,4 +324,5 @@ window.vatApi.onStatus((st) => applyState(st));
   const [cfg, st] = await Promise.all([window.vatApi.getConfig(), window.vatApi.getState()]);
   applyConfig(cfg);
   applyState(st);
+  refreshCacheStats();
 })();

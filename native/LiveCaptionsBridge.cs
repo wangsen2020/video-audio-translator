@@ -16,11 +16,31 @@ namespace LiveCaptionsBridge
         public const int GWL_EXSTYLE = -20;
         public const long WS_EX_TOOLWINDOW = 0x00000080L;
         public const long WS_EX_APPWINDOW = 0x00040000L;
+        public const long WS_EX_LAYERED = 0x00080000L;
+        public const long WS_EX_NOACTIVATE = 0x08000000L;
+
+        public const uint LWA_ALPHA = 0x02;
 
         public const int SW_HIDE = 0;
         public const int SW_SHOWNORMAL = 1;
+        public const int SW_SHOWNOACTIVATE = 4;
         public const int SW_MINIMIZE = 6;
         public const int SW_RESTORE = 9;
+
+        public const uint SWP_NOSIZE = 0x0001;
+        public const uint SWP_NOZORDER = 0x0004;
+        public const uint SWP_NOACTIVATE = 0x0010;
+        public const uint SWP_FRAMECHANGED = 0x0020;
+        public const uint SWP_SHOWWINDOW = 0x0040;
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct RECT
+        {
+            public int Left;
+            public int Top;
+            public int Right;
+            public int Bottom;
+        }
 
         [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
         public static extern IntPtr FindWindow(string lpClassName, string lpWindowName);
@@ -32,6 +52,18 @@ namespace LiveCaptionsBridge
         [DllImport("user32.dll")]
         [return: MarshalAs(UnmanagedType.Bool)]
         public static extern bool IsIconic(IntPtr hWnd);
+
+        [DllImport("user32.dll")]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        public static extern bool GetWindowRect(IntPtr hWnd, out RECT lpRect);
+
+        [DllImport("user32.dll")]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        public static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);
+
+        [DllImport("user32.dll")]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        public static extern bool SetLayeredWindowAttributes(IntPtr hWnd, uint crKey, byte bAlpha, uint dwFlags);
 
         [DllImport("user32.dll")]
         [return: MarshalAs(UnmanagedType.Bool)]
@@ -88,6 +120,8 @@ namespace LiveCaptionsBridge
         private static bool _launchedByBridge = false;
         private static string _lastRecognitionLang = string.Empty;
         private static string _targetSourceLang = string.Empty;
+        private static bool _hasSavedRect = false;
+        private static NativeMethods.RECT _savedRect = new NativeMethods.RECT();
 
         private static readonly HashSet<string> ChromeStrings = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
         {
@@ -336,7 +370,7 @@ namespace LiveCaptionsBridge
                 {
                     if (_hideRequested)
                     {
-                        if (!wasHidden || !NativeMethods.IsIconic(_hwnd))
+                        if (!wasHidden || IsWindowOnScreen(_hwnd))
                         {
                             HideNativeWindow(_hwnd);
                             wasHidden = true;
@@ -559,15 +593,49 @@ namespace LiveCaptionsBridge
             return string.Empty;
         }
 
+        private static bool IsWindowOnScreen(IntPtr hwnd)
+        {
+            if (hwnd == IntPtr.Zero || !NativeMethods.IsWindow(hwnd)) return false;
+            if (NativeMethods.IsIconic(hwnd)) return true;
+            NativeMethods.RECT r;
+            if (!NativeMethods.GetWindowRect(hwnd, out r)) return false;
+            return r.Left > -10000 && r.Top > -10000;
+        }
+
         private static void HideNativeWindow(IntPtr hwnd)
         {
             if (hwnd == IntPtr.Zero || !NativeMethods.IsWindow(hwnd)) return;
             try
             {
+                NativeMethods.RECT rect;
+                if (!NativeMethods.IsIconic(hwnd) && NativeMethods.GetWindowRect(hwnd, out rect))
+                {
+                    if (rect.Left > -10000 && rect.Top > -10000)
+                    {
+                        _savedRect = rect;
+                        _hasSavedRect = true;
+                    }
+                }
+
                 long exStyle = NativeMethods.GetWindowLongPtrCompat(hwnd, NativeMethods.GWL_EXSTYLE);
-                exStyle = (exStyle | NativeMethods.WS_EX_TOOLWINDOW) & ~NativeMethods.WS_EX_APPWINDOW;
+                exStyle = (exStyle | NativeMethods.WS_EX_TOOLWINDOW | NativeMethods.WS_EX_NOACTIVATE | NativeMethods.WS_EX_LAYERED) & ~NativeMethods.WS_EX_APPWINDOW;
                 NativeMethods.SetWindowLongPtrCompat(hwnd, NativeMethods.GWL_EXSTYLE, exStyle);
-                NativeMethods.ShowWindow(hwnd, NativeMethods.SW_MINIMIZE);
+                NativeMethods.SetLayeredWindowAttributes(hwnd, 0, 0, NativeMethods.LWA_ALPHA);
+
+                if (NativeMethods.IsIconic(hwnd))
+                {
+                    NativeMethods.ShowWindow(hwnd, NativeMethods.SW_SHOWNOACTIVATE);
+                }
+
+                NativeMethods.SetWindowPos(
+                    hwnd,
+                    IntPtr.Zero,
+                    -32000,
+                    -32000,
+                    0,
+                    0,
+                    NativeMethods.SWP_NOSIZE | NativeMethods.SWP_NOZORDER | NativeMethods.SWP_NOACTIVATE | NativeMethods.SWP_FRAMECHANGED
+                );
             }
             catch
             {
@@ -580,9 +648,22 @@ namespace LiveCaptionsBridge
             try
             {
                 long exStyle = NativeMethods.GetWindowLongPtrCompat(hwnd, NativeMethods.GWL_EXSTYLE);
-                exStyle = (exStyle & ~NativeMethods.WS_EX_TOOLWINDOW) | NativeMethods.WS_EX_APPWINDOW;
+                exStyle = (exStyle & ~NativeMethods.WS_EX_TOOLWINDOW & ~NativeMethods.WS_EX_NOACTIVATE) | NativeMethods.WS_EX_APPWINDOW | NativeMethods.WS_EX_LAYERED;
                 NativeMethods.SetWindowLongPtrCompat(hwnd, NativeMethods.GWL_EXSTYLE, exStyle);
+                NativeMethods.SetLayeredWindowAttributes(hwnd, 0, 255, NativeMethods.LWA_ALPHA);
+
+                int restoreX = _hasSavedRect ? _savedRect.Left : 160;
+                int restoreY = _hasSavedRect ? _savedRect.Top : 120;
                 NativeMethods.ShowWindow(hwnd, NativeMethods.SW_RESTORE);
+                NativeMethods.SetWindowPos(
+                    hwnd,
+                    IntPtr.Zero,
+                    restoreX,
+                    restoreY,
+                    0,
+                    0,
+                    NativeMethods.SWP_NOSIZE | NativeMethods.SWP_NOZORDER | NativeMethods.SWP_SHOWWINDOW | NativeMethods.SWP_FRAMECHANGED
+                );
                 NativeMethods.SetForegroundWindow(hwnd);
             }
             catch

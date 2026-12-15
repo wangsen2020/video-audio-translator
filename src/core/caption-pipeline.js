@@ -93,6 +93,37 @@ function isTerminalPunctuation(text, idx) {
   return false;
 }
 
+function isSubstantialClause(clauseText) {
+  const clean = String(clauseText || '').trim();
+  if (!clean) return false;
+  const words = clean.split(/\s+/).filter(Boolean);
+  if (words.length >= 4) return true;
+  const nonSpace = clean.replace(/\s+/g, '');
+  if (nonSpace.length >= 18) return true;
+  const cjk = clean.match(/[\u4e00-\u9fff\u3040-\u30ff\uac00-\ud7af]/g);
+  return Boolean(cjk && cjk.length >= 6);
+}
+
+function isClauseBreakPunctuation(text, idx, clauseStart) {
+  const ch = text[idx];
+  if (ch !== ',' && ch !== ';' && ch !== '，' && ch !== '；') {
+    return false;
+  }
+  const prev = text[idx - 1] || '';
+  const next = text[idx + 1] || '';
+  // Exclude numeric thousand separators such as 1,000
+  if (ch === ',' && /\d/.test(prev) && /\d/.test(next)) {
+    return false;
+  }
+  // Keep comma attached when followed by parenthetical abbreviations like ", e.g." / ", i.e." / ", etc."
+  if (/^\s*(?:e\.g\.|i\.e\.|etc\.)/i.test(text.slice(idx + 1))) {
+    return false;
+  }
+  // Only split substantial clauses (ignore short interjections like "like, hey.")
+  const clauseText = text.slice(clauseStart, idx + 1).trim();
+  return isSubstantialClause(clauseText);
+}
+
 function splitAllSentences(rawText, maxActiveChars = 220) {
   const normalized = normalizeCaptionText(rawText);
   if (!normalized) {
@@ -106,7 +137,7 @@ function splitAllSentences(rawText, maxActiveChars = 220) {
   const completed = [];
   let start = 0;
   for (let i = 0; i < normalized.length; i++) {
-    if (isTerminalPunctuation(normalized, i)) {
+    if (isTerminalPunctuation(normalized, i) || isClauseBreakPunctuation(normalized, i, start)) {
       // Consume trailing closing quotes if immediately attached
       let endIdx = i + 1;
       while (endIdx < normalized.length && /["')\]”’」]/.test(normalized[endIdx])) {
@@ -306,22 +337,30 @@ class CaptionPipeline {
     const fp = normalizeFingerprint(text);
     if (!fp) return null;
 
-    // Check recent emitted entries (last 6) for live revision / extension of the same sentence
-    for (let i = this.recentEmitted.length - 1; i >= Math.max(0, this.recentEmitted.length - 6); i--) {
-      const prev = this.recentEmitted[i];
-      if (prev.fp === fp) {
-        return null; // exact duplicate
+    // 1. Exact duplicate suppression across full 30-entry recent history
+    for (let i = this.recentEmitted.length - 1; i >= 0; i--) {
+      if (this.recentEmitted[i].fp === fp) {
+        return null;
       }
+    }
+
+    // 2. Near-duplicate check across recent history: only allow in-place revision on latest 4 if genuinely extending
+    for (let i = this.recentEmitted.length - 1; i >= 0; i--) {
+      const prev = this.recentEmitted[i];
       if (isSimilarRevision(prev.fp, fp)) {
-        const previousText = prev.text;
-        prev.text = text;
-        prev.fp = fp;
-        return { kind: 'revise', previousText, text };
+        const isRecentTail = i >= this.recentEmitted.length - 4;
+        if (isRecentTail && text.length > prev.text.length) {
+          const previousText = prev.text;
+          prev.text = text;
+          prev.fp = fp;
+          return { kind: 'revise', previousText, text };
+        }
+        return null;
       }
     }
 
     this.recentEmitted.push({ text, fp });
-    if (this.recentEmitted.length > 10) {
+    if (this.recentEmitted.length > 30) {
       this.recentEmitted.shift();
     }
     return { kind: 'commit', text };
