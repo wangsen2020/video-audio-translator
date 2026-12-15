@@ -190,6 +190,16 @@ function renderCaptionsState(payload) {
     return;
   }
 
+  const keepIds = new Set(lines.map((l) => l.id));
+  for (const [id, entry] of renderedLines.entries()) {
+    if (!keepIds.has(id)) {
+      renderedLines.delete(id);
+      if (entry.el && entry.el.parentNode) {
+        entry.el.parentNode.removeChild(entry.el);
+      }
+    }
+  }
+
   for (const item of lines) {
     upsertCommittedLine(item);
   }

@@ -47,12 +47,12 @@ test('CaptionPipeline settles closed sentences and revises in place instead of d
   const pipeline = new CaptionPipeline({ settleMs: 850, shortSettleMs: 1600, pauseMs: 1600, nowFn: () => now });
 
   // Closed sentence enters settling buffer at t=1000 (not emitted yet)
-  const p1 = pipeline.push('As an Elon company, we know there will be a lot of attention.');
+  const p1 = pipeline.push('We know there will be a lot of attention.');
   assert.deepEqual(p1.newlyCommitted, []);
 
   // LiveCaptions extends the same sentence at t=1400 -> still in settling, not emitted prematurely
   now = 1400;
-  const p2 = pipeline.push('As an Elon company, we know there will be a lot of attention, good or bad.');
+  const p2 = pipeline.push('We know there will be a lot of attention right now.');
   assert.deepEqual(p2.newlyCommitted, []);
 
   // Before 850ms elapsed (t=1900) -> still waiting
@@ -63,23 +63,23 @@ test('CaptionPipeline settles closed sentences and revises in place instead of d
   now = 2300;
   const flushed = pipeline.flushSettled();
   assert.deepEqual(flushed.newlyCommitted, [
-    'As an Elon company, we know there will be a lot of attention, good or bad.'
+    'We know there will be a lot of attention right now.'
   ]);
 
   // If LiveCaptions later tweaks that sentence again after another sentence precedes it, emit revise instead of duplicate
   now = 2600;
   pipeline.push(
-    'Earlier sentence. As an Elon company, we know there will be a lot of attention, good or bad, for the first surgery.'
+    'Earlier sentence. We know there will be a lot of attention right now for the first surgery.'
   );
   now = 3600;
   const p4 = pipeline.push(
-    'Earlier sentence. As an Elon company, we know there will be a lot of attention, good or bad, for the first surgery. Next sentence begins'
+    'Earlier sentence. We know there will be a lot of attention right now for the first surgery. Next sentence begins'
   );
   assert.equal(p4.newlyCommitted.length, 0);
   assert.equal(p4.revisedSentences.length, 1);
   assert.equal(
     p4.revisedSentences[0].text,
-    'As an Elon company, we know there will be a lot of attention, good or bad, for the first surgery.'
+    'We know there will be a lot of attention right now for the first surgery.'
   );
 });
 
@@ -95,36 +95,76 @@ test('CaptionPipeline eliminates 1-3 word breathing-period fragments and prefix 
 
   const pipeline = new CaptionPipeline({ settleMs: 850, shortSettleMs: 1600, pauseMs: 1600, nowFn: () => now });
 
-  // Simulate real LiveCaptions ASR breathing periods: "overnight." -> "just." -> "overnight just by him showing up, we will." -> "...gradually increase the issues."
+  // Simulate real LiveCaptions ASR breathing periods: "overnight." -> "just." -> "overnight just by him showing up we will." -> "...gradually increase the issues."
   collect(pipeline.push('Earlier topic. overnight.'));
   now = 1500;
   collect(pipeline.flushSettled()); // 500ms < 1600ms -> held!
   collect(pipeline.push('Earlier topic. just.')); // retracted in place -> held!
   now = 2000;
   collect(pipeline.flushSettled()); // 500ms < 1600ms -> held!
-  collect(pipeline.push('Earlier topic. overnight just by him showing up, we will.'));
+  collect(pipeline.push('Earlier topic. overnight just by him showing up we will.'));
   now = 2500;
   collect(pipeline.flushSettled()); // 500ms < 850ms -> held!
-  collect(pipeline.push('Earlier topic. overnight just by him showing up, we will gradually increase the issues.'));
+  collect(pipeline.push('Earlier topic. overnight just by him showing up we will gradually increase the issues.'));
   now = 3400;
   collect(pipeline.flushSettled()); // 900ms > 850ms -> settles once!
 
   // Now simulate "that." -> "that we." -> "that we solved until we can achieve a sort of symbiosis."
   now = 3800;
-  collect(pipeline.push('Earlier topic. overnight just by him showing up, we will gradually increase the issues. that.'));
+  collect(pipeline.push('Earlier topic. overnight just by him showing up we will gradually increase the issues. that.'));
   now = 4300;
   collect(pipeline.flushSettled()); // 500ms < 1600ms -> held!
-  collect(pipeline.push('Earlier topic. overnight just by him showing up, we will gradually increase the issues. that we.'));
+  collect(pipeline.push('Earlier topic. overnight just by him showing up we will gradually increase the issues. that we.'));
   now = 4800;
   collect(pipeline.flushSettled()); // 500ms < 1600ms -> held!
-  collect(pipeline.push('Earlier topic. overnight just by him showing up, we will gradually increase the issues. that we solved until we can achieve a sort of symbiosis.'));
+  collect(pipeline.push('Earlier topic. overnight just by him showing up we will gradually increase the issues. that we solved until we can achieve a sort of symbiosis.'));
   now = 5700;
   collect(pipeline.flushSettled()); // 900ms > 850ms -> settles once!
 
   assert.equal(revised.length, 0);
   assert.deepEqual(committed, [
-    'overnight just by him showing up, we will gradually increase the issues.',
+    'overnight just by him showing up we will gradually increase the issues.',
     'that we solved until we can achieve a sort of symbiosis.'
+  ]);
+});
+
+test('splitAllSentences breaks on substantial comma clauses while preserving short interjections and numbers', () => {
+  const res = splitAllSentences(
+    'Well, that makes sense. We printed 1,000 samples, and then shipped them off.'
+  );
+  assert.deepEqual(res.completed, [
+    'Well, that makes sense.',
+    'We printed 1,000 samples,',
+    'and then shipped them off.'
+  ]);
+  assert.equal(res.active, '');
+});
+
+test('CaptionPipeline suppresses interleaved exact and near-duplicate sentences across long history', () => {
+  const committed = [];
+  const revised = [];
+  const collect = (res) => {
+    if (!res) return;
+    if (res.newlyCommitted) committed.push(...res.newlyCommitted);
+    if (res.revisedSentences) revised.push(...res.revisedSentences);
+  };
+
+  const pipeline = new CaptionPipeline({ settleMs: 0, pauseMs: 0 });
+  collect(pipeline.push('Seed old. We added the skull onto the proxy. Trailing'));
+  collect(pipeline.push('We added the skull onto the proxy. Custom hydro shell ready. Trailing'));
+  collect(pipeline.push('Custom hydro shell ready. We poured a sample now. Trailing'));
+  collect(pipeline.push('We poured a sample now. The whole assembly goes inside the head. Trailing'));
+  // Simulate LiveCaptions re-surfacing earlier sentence A and near-duplicate A' interleaved after B and C
+  collect(pipeline.push('We poured a sample now. The whole assembly goes inside the head. We added the skull onto the proxy. Trailing'));
+  collect(pipeline.push('The whole assembly goes inside the head. We added the skull to the proxy. Trailing'));
+  collect(pipeline.push('Custom hydro shell ready. Trailing'));
+
+  assert.equal(revised.length, 0);
+  assert.deepEqual(committed, [
+    'We added the skull onto the proxy.',
+    'Custom hydro shell ready.',
+    'We poured a sample now.',
+    'The whole assembly goes inside the head.'
   ]);
 });
 
