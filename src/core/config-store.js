@@ -14,8 +14,8 @@ const DEFAULT_CONFIG = Object.freeze({
   sentenceSettleMs: 850,
   speechPauseMs: 1600,
   theme: 'netease-dark', // 'netease-dark' | 'qq-green' | 'pure-white' | 'cinema-gold'
-  fontSize: 20,
-  originalFontSize: 15,
+  fontSize: 16,
+  originalFontSize: 13,
   bgOpacity: 0.45,
   textOpacity: 1,
   autoHideSeconds: 0,
