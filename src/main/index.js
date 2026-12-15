@@ -204,6 +204,7 @@ function createOrFocusSettingsWindow() {
     if (settingsWin.isMinimized()) settingsWin.restore();
     settingsWin.show();
     settingsWin.focus();
+    settingsWin.moveTop();
     return settingsWin;
   }
 
@@ -225,6 +226,13 @@ function createOrFocusSettingsWindow() {
   });
 
   settingsWin.loadFile(path.join(__dirname, '..', 'renderer', 'settings.html'));
+  settingsWin.once('ready-to-show', () => {
+    if (settingsWin && !settingsWin.isDestroyed()) {
+      settingsWin.show();
+      settingsWin.focus();
+      settingsWin.moveTop();
+    }
+  });
   settingsWin.on('closed', () => {
     settingsWin = null;
   });
