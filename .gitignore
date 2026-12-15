@@ -1,0 +1,9 @@
+node_modules/
+dist/
+native/*.exe
+native/*.pdb
+*.log
+.tmp/
+test-artifacts/
+.DS_Store
+Thumbs.db
