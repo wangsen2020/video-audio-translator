@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>桌面实时翻译字幕 - 设置</title>
+  <link rel="stylesheet" href="settings.css" />
+</head>
+<body>
+  <div class="page-wrap">
+    <section class="card">
+      <div class="card-header">
+        <span class="card-title">监听与快捷控制</span>
+        <span id="status-pill" class="status-pill" aria-live="polite">待机中</span>
+      </div>
+      <div class="control-row">
+        <button id="btn-toggle-listen" class="btn btn-primary" type="button">
+          <span id="btn-listen-spinner" class="spinner hidden" aria-hidden="true"></span>
+          <span id="btn-listen-text">一键开启监听</span>
+        </button>
+        <button id="btn-toggle-visible" class="btn" type="button">显示/隐藏字幕</button>
+        <button id="btn-toggle-lock" class="btn" type="button">锁定鼠标穿透</button>
+        <button id="btn-demo-preview" class="btn" type="button">预览歌词效果</button>
+      </div>
+      <div class="control-row">
+        <button id="btn-native-show" class="btn" type="button">显示系统原生窗</button>
+        <button id="btn-native-hide" class="btn" type="button">隐藏系统原生窗</button>
+        <button id="btn-reset-pos" class="btn" type="button">重置字幕位置</button>
+      </div>
+      <div id="status-detail" class="status-detail" aria-live="polite">
+        基于 Windows 11 原生 LiveCaptions UIA，零显卡占用，点击“一键开启监听”即可使用。
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="card-header">
+        <span class="card-title">桌面歌词样式</span>
+      </div>
+      <div class="form-row">
+        <label class="field-label" for="sel-display-mode">显示模式</label>
+        <select id="sel-display-mode" class="control-select">
+          <option value="bilingual">上英下中双语</option>
+          <option value="translated">仅译文单行</option>
+          <option value="original">仅原文单行</option>
+        </select>
+        <label class="field-label" for="sel-theme">歌词配色</label>
+        <select id="sel-theme" class="control-select">
+          <option value="netease-dark">云音乐经典白</option>
+          <option value="qq-green">QQ 翡翠绿</option>
+          <option value="pure-white">高对比纯白</option>
+          <option value="cinema-gold">影院暖金</option>
+        </select>
+      </div>
+
+      <div class="form-row">
+        <label class="field-label" for="rng-font-size">译文字号</label>
+        <input id="rng-font-size" class="control-range" type="range" min="16" max="52" step="1" />
+        <span id="val-font-size" class="range-val">26px</span>
+
+        <label class="field-label" for="rng-bg-opacity">底板透明</label>
+        <input id="rng-bg-opacity" class="control-range" type="range" min="0" max="0.9" step="0.05" />
+        <span id="val-bg-opacity" class="range-val">0%</span>
+      </div>
+
+      <div class="form-row">
+        <label class="field-label" for="rng-text-opacity">文字透明</label>
+        <input id="rng-text-opacity" class="control-range" type="range" min="0.3" max="1" step="0.05" />
+        <span id="val-text-opacity" class="range-val">100%</span>
+
+        <label class="field-label" for="num-autohide">无声淡出(秒)</label>
+        <input id="num-autohide" class="control-input control-num" type="number" min="0" max="60" />
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="card-header">
+        <span class="card-title">翻译引擎配置</span>
+      </div>
+      <div class="form-row">
+        <label class="field-label" for="sel-provider">翻译源</label>
+        <select id="sel-provider" class="control-select">
+          <option value="auto">自动免费免配置 (Edge + Google)</option>
+          <option value="edge">微软 Edge 免费翻译</option>
+          <option value="google">Google 免费翻译</option>
+          <option value="openai">OpenAI / Ollama 兼容</option>
+          <option value="deepl">DeepL API</option>
+        </select>
+        <label class="field-label" for="sel-target-lang">目标语言</label>
+        <select id="sel-target-lang" class="control-select">
+          <option value="zh-Hans">简体中文</option>
+          <option value="zh-Hant">繁體中文</option>
+          <option value="en">English</option>
+          <option value="ja">日本語</option>
+          <option value="ko">한국어</option>
+        </select>
+      </div>
+
+      <div id="openai-fields" class="conditional-block hidden">
+        <div class="form-row">
+          <label class="field-label" for="inp-openai-url">接口地址</label>
+          <input id="inp-openai-url" class="control-input flex-grow" type="text" placeholder="http://127.0.0.1:11434/v1" />
+          <label class="field-label" for="inp-openai-model">模型名</label>
+          <input id="inp-openai-model" class="control-input control-mid" type="text" placeholder="qwen2.5:7b" />
+        </div>
+        <div class="form-row">
+          <label class="field-label" for="inp-openai-key">API Key</label>
+          <input id="inp-openai-key" class="control-input flex-grow" type="password" placeholder="Ollama 本机可留空" />
+        </div>
+        <div class="form-row">
+          <label class="field-label" for="inp-openai-prompt">自定义词</label>
+          <input id="inp-openai-prompt" class="control-input flex-grow" type="text" placeholder="系统提示词（可选）" />
+        </div>
+      </div>
+
+      <div id="deepl-fields" class="conditional-block hidden">
+        <div class="form-row">
+          <label class="field-label" for="inp-deepl-key">DeepL Key</label>
+          <input id="inp-deepl-key" class="control-input flex-grow" type="password" placeholder="输入 DeepL API Key（免费版以 :fx 结尾）" />
+        </div>
+      </div>
+
+      <div class="form-row">
+        <input id="inp-test-sample" class="control-input flex-grow" type="text" value="Hello world, this live caption translator works great." />
+        <button id="btn-test-translate" class="btn btn-primary" type="button">
+          <span id="btn-test-spinner" class="spinner hidden" aria-hidden="true"></span>
+          <span id="btn-test-text">测试翻译</span>
+        </button>
+      </div>
+      <div id="test-result" class="test-result hidden" aria-live="polite"></div>
+    </section>
+
+    <section class="card">
+      <div class="card-header">
+        <span class="card-title">启动行为与全局快捷键</span>
+      </div>
+      <div class="check-row">
+        <label class="check-label">
+          <input id="chk-autostart" type="checkbox" />
+          <span>启动客户端时自动开始监听</span>
+        </label>
+        <label class="check-label">
+          <input id="chk-hide-native" type="checkbox" />
+          <span>自动隐藏系统原生字幕条</span>
+        </label>
+        <label class="check-label">
+          <input id="chk-close-native" type="checkbox" />
+          <span>退出时关闭系统 LiveCaptions</span>
+        </label>
+      </div>
+      <div class="shortcut-row">
+        <span class="shortcut-chip">显隐字幕：<strong id="sc-visible">Alt+L</strong></span>
+        <span class="shortcut-chip">锁定穿透：<strong id="sc-lock">Alt+Shift+L</strong></span>
+        <span class="shortcut-chip">开关监听：<strong id="sc-listen">Alt+Shift+S</strong></span>
+      </div>
+    </section>
+  </div>
+  <script src="settings.js"></script>
+</body>
+</html>
