@@ -11,8 +11,8 @@ const DEFAULT_CONFIG = Object.freeze({
   sourceLang: 'en-US',
   displayMode: 'bilingual', // 'bilingual' | 'translated' | 'original'
   translationTiming: 'sentence', // 'sentence' | 'realtime'
-  sentenceSettleMs: 300,
-  speechPauseMs: 1400,
+  sentenceSettleMs: 850,
+  speechPauseMs: 1600,
   theme: 'netease-dark', // 'netease-dark' | 'qq-green' | 'pure-white' | 'cinema-gold'
   fontSize: 20,
   originalFontSize: 15,
@@ -69,7 +69,7 @@ function normalizeConfig(raw) {
   if (typeof raw.sourceLang === 'string' && raw.sourceLang.trim()) base.sourceLang = raw.sourceLang.trim();
   if (VALID_DISPLAY_MODES.has(raw.displayMode)) base.displayMode = raw.displayMode;
   if (VALID_TRANSLATION_TIMINGS.has(raw.translationTiming)) base.translationTiming = raw.translationTiming;
-  base.sentenceSettleMs = Math.round(clampNumber(raw.sentenceSettleMs, 100, 1000, base.sentenceSettleMs));
+  base.sentenceSettleMs = Math.round(clampNumber(raw.sentenceSettleMs, 100, 2500, base.sentenceSettleMs));
   base.speechPauseMs = Math.round(clampNumber(raw.speechPauseMs, 600, 5000, base.speechPauseMs));
   if (VALID_THEMES.has(raw.theme)) base.theme = raw.theme;
 
