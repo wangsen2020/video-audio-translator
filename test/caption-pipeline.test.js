@@ -42,47 +42,90 @@ test('CaptionPipeline avoids duplicate emits on whitespace-only differences', ()
   assert.ok(c.active.length <= 60);
 });
 
-test('CaptionPipeline settles closed sentences for 300ms and revises in place instead of duplicating', () => {
+test('CaptionPipeline settles closed sentences and revises in place instead of duplicating', () => {
   let now = 1000;
-  const pipeline = new CaptionPipeline({ settleMs: 300, pauseMs: 1400, nowFn: () => now });
+  const pipeline = new CaptionPipeline({ settleMs: 850, shortSettleMs: 1600, pauseMs: 1600, nowFn: () => now });
 
   // Closed sentence enters settling buffer at t=1000 (not emitted yet)
   const p1 = pipeline.push('As an Elon company, we know there will be a lot of attention.');
   assert.deepEqual(p1.newlyCommitted, []);
 
-  // LiveCaptions extends the same sentence at t=1150 -> still in settling, not emitted prematurely
-  now = 1150;
+  // LiveCaptions extends the same sentence at t=1400 -> still in settling, not emitted prematurely
+  now = 1400;
   const p2 = pipeline.push('As an Elon company, we know there will be a lot of attention, good or bad.');
   assert.deepEqual(p2.newlyCommitted, []);
 
-  // Before 300ms elapsed (t=1300) -> still waiting
-  now = 1300;
+  // Before 850ms elapsed (t=1900) -> still waiting
+  now = 1900;
   assert.equal(pipeline.flushSettled(), null);
 
-  // At t=1460 (>300ms since 1150) -> emits ONCE with final settled text
-  now = 1460;
+  // At t=2300 (>850ms since 1400) -> emits ONCE with final settled text
+  now = 2300;
   const flushed = pipeline.flushSettled();
   assert.deepEqual(flushed.newlyCommitted, [
     'As an Elon company, we know there will be a lot of attention, good or bad.'
   ]);
 
   // If LiveCaptions later tweaks that sentence again after another sentence precedes it, emit revise instead of duplicate
-  now = 1800;
-  const p3 = pipeline.push(
+  now = 2600;
+  pipeline.push(
     'Earlier sentence. As an Elon company, we know there will be a lot of attention, good or bad, for the first surgery.'
   );
-  // Wait for settle or flush via subsequent text
-  now = 2200;
+  now = 3600;
   const p4 = pipeline.push(
     'Earlier sentence. As an Elon company, we know there will be a lot of attention, good or bad, for the first surgery. Next sentence begins'
   );
-  // Should revise the previous line rather than adding a duplicate line
   assert.equal(p4.newlyCommitted.length, 0);
   assert.equal(p4.revisedSentences.length, 1);
   assert.equal(
     p4.revisedSentences[0].text,
     'As an Elon company, we know there will be a lot of attention, good or bad, for the first surgery.'
   );
+});
+
+test('CaptionPipeline eliminates 1-3 word breathing-period fragments and prefix expansions from LiveCaptions', () => {
+  let now = 1000;
+  const committed = [];
+  const revised = [];
+  const collect = (res) => {
+    if (!res) return;
+    if (res.newlyCommitted) committed.push(...res.newlyCommitted);
+    if (res.revisedSentences) revised.push(...res.revisedSentences);
+  };
+
+  const pipeline = new CaptionPipeline({ settleMs: 850, shortSettleMs: 1600, pauseMs: 1600, nowFn: () => now });
+
+  // Simulate real LiveCaptions ASR breathing periods: "overnight." -> "just." -> "overnight just by him showing up, we will." -> "...gradually increase the issues."
+  collect(pipeline.push('Earlier topic. overnight.'));
+  now = 1500;
+  collect(pipeline.flushSettled()); // 500ms < 1600ms -> held!
+  collect(pipeline.push('Earlier topic. just.')); // retracted in place -> held!
+  now = 2000;
+  collect(pipeline.flushSettled()); // 500ms < 1600ms -> held!
+  collect(pipeline.push('Earlier topic. overnight just by him showing up, we will.'));
+  now = 2500;
+  collect(pipeline.flushSettled()); // 500ms < 850ms -> held!
+  collect(pipeline.push('Earlier topic. overnight just by him showing up, we will gradually increase the issues.'));
+  now = 3400;
+  collect(pipeline.flushSettled()); // 900ms > 850ms -> settles once!
+
+  // Now simulate "that." -> "that we." -> "that we solved until we can achieve a sort of symbiosis."
+  now = 3800;
+  collect(pipeline.push('Earlier topic. overnight just by him showing up, we will gradually increase the issues. that.'));
+  now = 4300;
+  collect(pipeline.flushSettled()); // 500ms < 1600ms -> held!
+  collect(pipeline.push('Earlier topic. overnight just by him showing up, we will gradually increase the issues. that we.'));
+  now = 4800;
+  collect(pipeline.flushSettled()); // 500ms < 1600ms -> held!
+  collect(pipeline.push('Earlier topic. overnight just by him showing up, we will gradually increase the issues. that we solved until we can achieve a sort of symbiosis.'));
+  now = 5700;
+  collect(pipeline.flushSettled()); // 900ms > 850ms -> settles once!
+
+  assert.equal(revised.length, 0);
+  assert.deepEqual(committed, [
+    'overnight just by him showing up, we will gradually increase the issues.',
+    'that we solved until we can achieve a sort of symbiosis.'
+  ]);
 });
 
 test('CaptionPipeline flushes unpunctuated speech after 1400ms pause', () => {

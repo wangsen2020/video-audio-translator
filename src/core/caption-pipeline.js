@@ -227,28 +227,37 @@ function isSimilarRevision(fpA, fpB) {
   if (fpA === fpB) return true;
   if (fpB.startsWith(fpA) || fpA.startsWith(fpB)) {
     const shorter = Math.min(fpA.length, fpB.length);
-    const longer = Math.max(fpA.length, fpB.length);
-    if (shorter >= 12 && shorter / longer >= 0.5) {
+    if (shorter >= 4) {
       return true;
     }
   }
   const wordsA = fpA.split(' ').filter(Boolean);
   const wordsB = fpB.split(' ').filter(Boolean);
-  if (wordsA.length < 4 || wordsB.length < 4) return false;
+  const minWords = Math.min(wordsA.length, wordsB.length);
+  if (minWords >= 2 && (fpB.includes(fpA) || fpA.includes(fpB))) {
+    return true;
+  }
+  if (minWords < 3) return false;
   const setA = new Set(wordsA);
   let overlap = 0;
   for (const w of wordsB) {
     if (setA.has(w)) overlap++;
   }
-  const ratio = overlap / Math.min(wordsA.length, wordsB.length);
-  return ratio >= 0.72;
+  const ratio = overlap / minWords;
+  return ratio >= 0.58;
 }
 
 class CaptionPipeline {
   constructor(options = {}) {
     this.maxActiveChars = options.maxActiveChars || 220;
-    this.settleMs = options.settleMs !== undefined ? options.settleMs : 300;
-    this.pauseMs = options.pauseMs !== undefined ? options.pauseMs : 1400;
+    this.settleMs = options.settleMs !== undefined ? options.settleMs : 850;
+    this.shortSettleMs =
+      options.shortSettleMs !== undefined
+        ? options.shortSettleMs
+        : this.settleMs <= 0
+          ? 0
+          : Math.max(this.settleMs * 2, 1600);
+    this.pauseMs = options.pauseMs !== undefined ? options.pauseMs : 1600;
     this.clauseMinWords = options.clauseMinWords || 20;
     this.clauseMinChars = options.clauseMinChars || 120;
     this.nowFn = options.nowFn || Date.now;
@@ -258,6 +267,7 @@ class CaptionPipeline {
     this.lastCommitted = '';
     this.lastActive = '';
     this.prevCompletedFingerprints = [];
+    this.lastCompletedCount = 0;
     this.recentEmitted = []; // [{ text, fp }]
     this.isFirstPush = true;
 
@@ -267,6 +277,18 @@ class CaptionPipeline {
     this.consumedActiveFp = '';
     this.lastActiveRaw = '';
     this.lastActiveChangedAt = 0;
+  }
+
+  _requiredSettleMs(text) {
+    if (this.settleMs <= 0) return 0;
+    const words = String(text || '')
+      .trim()
+      .split(/\s+/)
+      .filter(Boolean);
+    if (words.length < 5 || String(text || '').trim().length < 24) {
+      return this.shortSettleMs;
+    }
+    return this.settleMs;
   }
 
   _clearTimers() {
@@ -284,8 +306,8 @@ class CaptionPipeline {
     const fp = normalizeFingerprint(text);
     if (!fp) return null;
 
-    // Check recent emitted entries (last 4) for live revision / extension of the same sentence
-    for (let i = this.recentEmitted.length - 1; i >= Math.max(0, this.recentEmitted.length - 4); i--) {
+    // Check recent emitted entries (last 6) for live revision / extension of the same sentence
+    for (let i = this.recentEmitted.length - 1; i >= Math.max(0, this.recentEmitted.length - 6); i--) {
       const prev = this.recentEmitted[i];
       if (prev.fp === fp) {
         return null; // exact duplicate
@@ -312,13 +334,14 @@ class CaptionPipeline {
     }
     if (!this.pendingSettling || !this.onAsyncCommit || this.settleMs <= 0) return;
 
+    const delay = this._requiredSettleMs(this.pendingSettling.text);
     this.settleTimer = setTimeout(() => {
       this.settleTimer = null;
       const result = this.flushSettled();
       if (result && (result.newlyCommitted.length > 0 || result.revisedSentences.length > 0)) {
         this.onAsyncCommit(result);
       }
-    }, this.settleMs);
+    }, delay);
   }
 
   _schedulePauseTimer() {
@@ -339,7 +362,8 @@ class CaptionPipeline {
 
   flushSettled(now = this.nowFn()) {
     if (!this.pendingSettling) return null;
-    if (now - this.pendingSettling.lastChangedAt < this.settleMs) {
+    const needed = this._requiredSettleMs(this.pendingSettling.text);
+    if (now - this.pendingSettling.lastChangedAt < needed) {
       return null;
     }
     const text = this.pendingSettling.text;
@@ -473,28 +497,46 @@ class CaptionPipeline {
     const newlyCommitted = [];
     const revisedSentences = [];
 
+    const prevCompletedCount = this.lastCompletedCount;
     const rawNewCompleted = this._diffNewCompleted(parsed.completed);
+    this.lastCompletedCount = parsed.completed.length;
     const hasTrailingActive = Boolean(parsed.active);
+    const activeWordsCount = parsed.active ? parsed.active.split(/\s+/).filter(Boolean).length : 0;
 
-    // Handle pendingSettling: check if the first new sentence is actually a revision of pendingSettling
+    // Handle pendingSettling: avoid premature flush when LiveCaptions retracts/rewrites the tail sentence
     if (this.pendingSettling) {
-      if (rawNewCompleted.length > 0 && isSimilarRevision(this.pendingSettling.fp, normalizeFingerprint(rawNewCompleted[0]))) {
-        // Supersede pendingSettling with the revised text
+      const pendingIsShort = this._requiredSettleMs(this.pendingSettling.text) > this.settleMs;
+      const retractedInPlace = rawNewCompleted.length === 1 && parsed.completed.length <= prevCompletedCount;
+
+      if (
+        rawNewCompleted.length > 0 &&
+        (retractedInPlace || isSimilarRevision(this.pendingSettling.fp, normalizeFingerprint(rawNewCompleted[0])))
+      ) {
         this.pendingSettling = {
           text: rawNewCompleted[0],
           fp: normalizeFingerprint(rawNewCompleted[0]),
           lastChangedAt: now
         };
         rawNewCompleted.shift();
+      } else if (rawNewCompleted.length === 0 && parsed.completed.length < prevCompletedCount && hasTrailingActive) {
+        // LiveCaptions removed the temporary period from pendingSettling and converted it back into active speech!
+        const lastActiveFp = normalizeFingerprint(parsed.active);
+        if (lastActiveFp && isSimilarRevision(this.pendingSettling.fp, lastActiveFp)) {
+          this.pendingSettling = null;
+        }
       }
 
-      if (rawNewCompleted.length > 0 || hasTrailingActive) {
-        // Next sentence or active speech moved past pendingSettling -> finalize it immediately
-        const settledText = this.pendingSettling.text;
-        this.pendingSettling = null;
-        const op = this._recordOrReviseSentence(settledText);
-        if (op && op.kind === 'commit') newlyCommitted.push(op.text);
-        else if (op && op.kind === 'revise') revisedSentences.push({ previousText: op.previousText, text: op.text });
+      if (this.pendingSettling) {
+        const shouldFlushNow =
+          rawNewCompleted.length > 0 ||
+          (hasTrailingActive && (!pendingIsShort || activeWordsCount >= 3));
+        if (shouldFlushNow) {
+          const settledText = this.pendingSettling.text;
+          this.pendingSettling = null;
+          const op = this._recordOrReviseSentence(settledText);
+          if (op && op.kind === 'commit') newlyCommitted.push(op.text);
+          else if (op && op.kind === 'revise') revisedSentences.push({ previousText: op.previousText, text: op.text });
+        }
       }
     }
 
@@ -609,6 +651,7 @@ class CaptionPipeline {
     this.lastActiveChangedAt = 0;
     this.consumedActiveFp = '';
     this.prevCompletedFingerprints = [];
+    this.lastCompletedCount = 0;
     this.recentEmitted = [];
     this.pendingSettling = null;
     this.isFirstPush = true;
