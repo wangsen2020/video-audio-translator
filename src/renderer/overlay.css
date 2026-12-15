@@ -26,8 +26,11 @@ body {
 }
 
 .overlay-root {
+  position: relative;
   width: 100%;
-  height: 100%;
+  height: auto;
+  min-height: 48px;
+  max-height: 100%;
   padding: 0;
   display: flex;
   flex-direction: column;
@@ -47,26 +50,32 @@ body {
   opacity: 1;
 }
 
-/* Top-docked flush control bar */
+/* Top-docked out-of-flow hover control bar (zero reserved space when hidden) */
 .hover-toolbar {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 20;
   width: 100%;
   margin: 0;
   padding: 6px 10px;
   border-radius: 12px 12px 0 0;
-  background: rgba(14, 20, 32, 0.92);
+  background: rgba(14, 20, 32, 0.94);
   border-bottom: 1px solid rgba(255, 255, 255, 0.14);
   display: flex;
   align-items: center;
   justify-content: flex-start;
-  flex-shrink: 0;
   opacity: 0;
+  transform: translateY(-4px);
   pointer-events: none;
-  transition: opacity 0.18s ease;
+  transition: opacity 0.18s ease, transform 0.18s ease;
 }
 
 .overlay-root:hover .hover-toolbar,
 .overlay-root.force-toolbar .hover-toolbar {
   opacity: 1;
+  transform: translateY(0);
   pointer-events: auto;
 }
 
@@ -194,10 +203,10 @@ body {
 }
 
 .lyric-stage {
-  flex: 1;
+  flex: 0 1 auto;
   min-height: 0;
   width: 100%;
-  padding: 8px 14px 12px 14px;
+  padding: 10px 14px 12px 14px;
   overflow-y: auto;
   overflow-x: hidden;
   opacity: var(--lyric-text-opacity);
