@@ -1,6 +1,6 @@
 {
   "name": "video-audio-translator",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Windows 11 music-player desktop lyric style real-time speech translation overlay powered by native LiveCaptions UIA",
   "main": "src/main/index.js",
   "scripts": {

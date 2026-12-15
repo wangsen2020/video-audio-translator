@@ -63,6 +63,13 @@ function getAssetsPath(fileName) {
   return path.join(__dirname, '..', '..', 'assets', fileName);
 }
 
+function smartFetch(url, init) {
+  if (/^https?:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::|\/|$)/i.test(String(url || ''))) {
+    return globalThis.fetch(url, init);
+  }
+  return net.fetch(url, init);
+}
+
 function sendToAllWindows(channel, payload) {
   for (const win of [overlayWin, settingsWin]) {
     if (win && !win.isDestroyed()) {
@@ -359,7 +366,7 @@ async function stopListening() {
   if (activeTranslationService) {
     activeTranslationService.dispose();
     activeTranslationService = new TranslationService({
-      fetchImpl: (url, init) => net.fetch(url, init),
+      fetchImpl: smartFetch,
       cacheStore: translationCache,
       throttleMs: 750
     });
@@ -732,12 +739,12 @@ app.whenReady().then(async () => {
   translationCache.load();
 
   translationService = new TranslationService({
-    fetchImpl: (url, init) => net.fetch(url, init),
+    fetchImpl: smartFetch,
     cacheStore: translationCache,
     throttleMs: 0
   });
   activeTranslationService = new TranslationService({
-    fetchImpl: (url, init) => net.fetch(url, init),
+    fetchImpl: smartFetch,
     cacheStore: translationCache,
     throttleMs: 750
   });

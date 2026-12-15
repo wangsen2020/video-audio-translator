@@ -1,32 +1,41 @@
 # Video Audio Translator
 
-> **Windows 11 音乐桌面歌词式实时语音翻译字幕客户端** — 一键开启监听，隐藏系统原生占屏条，以网易云/QQ音乐桌面歌词般的全透明悬浮样式，将浏览器、播放器或会议里的外语语音实时翻译为中文字幕。
+> **Windows 11 桌面歌词式实时语音翻译字幕开源客户端** — 一键开启监听，把占屏的微软原生白条移至屏幕之外，以网易云/QQ音乐桌面歌词般的全透明悬浮样式，将浏览器、播放器或会议里的外语语音实时翻译为中文字幕。
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 [![Platform: Windows 11](https://img.shields.io/badge/Platform-Windows%2011%2022H2%2B-0078D4.svg)](#运行要求)
+[![Version](https://img.shields.io/badge/Version-0.2.1-0f766e.svg)](package.json)
+
+## 效果对比与界面预览
+
+| 使用后：透明桌面歌词悬浮中文字幕 | 使用前：Windows 11 原生占屏英文白条 |
+| :---: | :---: |
+| ![桌面歌词实时中文翻译悬浮窗](assets/screenshots/desktop-lyric-overlay.jpg) | ![Windows 11 原生实时字幕白条](assets/screenshots/native-livecaptions-before.jpg) |
+
+<p align="center">
+  <img src="assets/screenshots/settings-panel.png" alt="桌面实时翻译字幕设置面板（支持免 Key 免费通道、本机 Ollama Qwen3 与本地持久化缓存）" width="520" />
+</p>
 
 ## 核心特性
 
-1. **一键开启监听，自动隐藏原生占屏条**
-   - 自动拉起 Windows 11 内置的 `LiveCaptions.exe`，将其脱离 Dock 停靠并最小化隐藏（附带 `WS_EX_TOOLWINDOW` 样式），不挤压浏览器或桌面工作区。
-   - 通过 **Windows UI Automation (UIA)** 实时监听字幕文本节点，几乎不占显卡资源。
-   - 若系统尚未下载对应语言语音包，会自动弹出提示并保留系统窗口方便点击“下载”。
+1. **一键开启监听，彻底隐藏原生占屏条**
+   - 自动拉起 Windows 11 内置的 `LiveCaptions.exe`（可按配置自动写入源语言），将原生窗口设为 `WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_LAYERED`（透明度 0）并移至 `(-32000, -32000)` 视窗之外，彻底不挤压桌面或浏览器工作区，也不在左下角残留最小化胶囊。
+   - 通过 **Windows UI Automation (UIA)** 实时监听 `CaptionsTextBlock` 文本变化。
+   - 若系统尚未下载对应语言语音包，会自动弹窗提示并暂显原生窗口方便一键下载。
 
-2. **大众音乐软件「桌面歌词」交互与视觉**
-   - **默认全透明无边框**：仅保留高对比度描边与柔和阴影字幕，支持 **上英下中双语 / 仅中文 / 仅原文** 一键切换。
-   - **4 套歌词配色**：云音乐经典白、QQ 翡翠绿、高对比纯白、影院暖金；支持字号、文字透明度、底板毛玻璃透明度实时调节。
-   - **悬停迷你工具条**：鼠标移入字幕区域才浮现控制条（拖动把手、一键监听、切换模式、字号 `A-/A+`、鼠标穿透锁定、设置、隐藏），移开自动隐去。
-   - **锁定鼠标穿透 (`WS_EX_TRANSPARENT`)**：锁定后字幕直接置顶叠在 X/YouTube/B站视频上方，鼠标点击可穿透操作视频暂停、全屏与进度条。
+2. **大众音乐软件「桌面歌词」交互与样式**
+   - **极简透明悬浮**：支持 **上英下中双语 / 仅中文 / 仅原文** 一键切换，右上角精简齿轮入口（悬停显现），支持多行历史上下文保留与到期渐隐。
+   - **4 套歌词配色**：云音乐经典白、QQ 翡翠绿、高对比纯白、影院暖金；支持译文字号、文字透明度与底板透明实时调节。
+   - **锁定鼠标穿透 (`WS_EX_TRANSPARENT`)**：锁定后字幕置顶叠在 X/YouTube/B站视频上方，鼠标点击直接穿透操作播放器暂停、全屏与进度条。
 
-3. **自由移动、无声自动淡出、快速显隐**
-   - 自由拖拽到主屏或副屏任意位置，坐标、大小与样式立即持久化保存。
-   - 无新语音输出超过设定秒数（默认 5 秒）平滑淡出消失，有新语音立刻淡入显示。
-   - 支持全局快捷键与系统托盘左键单击快速显隐、解锁与开关监听。
+3. **智能逗号/句号断句 + 三层去重防刷屏**
+   - **按完整子句与整句触发**：在 `整句完成后翻译` 模式下，依据句末标点（`. ? ! 。 ？ ！`，排除 `Mr.`、`U.S.`、`3.5`、`e.g.`）与实质逗号子句边界切分翻译，结合停顿超时兜底与无标点长句切分，减少语流中途闪烁。
+   - **三层防重复机制**：在 UIA 流水线（30 条指纹窗口）、主进程已定稿队列与译文返回后三处执行精确及相近语义去重，避免重复或半重合句子在字幕框内反复堆叠。
 
-4. **小白零配置免费翻译 + 进阶大模型**
-   - **开箱即用**：默认使用免 API Key 免费翻译通道（微软 Edge 翻译 + Google 翻译自动容灾切换）。
-   - **进阶引擎**：支持 **OpenAI / DeepSeek / 本机 Ollama**（可自定义 System Prompt）及 **DeepL API**。
-   - **流式防抖与断句**：针对系统实时字幕动态回改特性，内置句子切分、280ms 防抖、单调序号丢弃过期响应与 LRU 缓存，避免译文闪烁。
+4. **零配置免费翻译 + 本机 Ollama (Qwen3) + 持久化缓存**
+   - **开箱即用**：默认使用免 API Key 免费通道（Google 免费翻译优先 + 微软 Edge 免费翻译自动容灾切换）。
+   - **本机 Ollama / OpenAI 兼容**：针对本机 `:11434` Ollama 自动路由至原生 `/api/chat` 并强制 `think: false`、`keep_alive: "30m"`（实测 `qwen3:8b-local` 不再陷入长思维链，同时本地回环请求自动绕过系统代理），亦支持 DeepL API 与自定义 System Prompt。
+   - **本地持久化翻译缓存**：自动落盘至 `translation-cache.json`（上限 5000 条 LRU，键名做空白与大小写归一化），重看同一视频或重启客户端直接 0ms 命中缓存；设置面板可查看命中数或一键清空。
 
 ---
 
@@ -65,19 +74,20 @@ npm start
 
 ```text
 Windows 11 LiveCaptions.exe (System Audio -> Offline ASR)
-        │  UI Automation (CaptionsTextBlock) + Win32 Hidden ToolWindow
+        │  UI Automation (CaptionsTextBlock) + Off-Screen (-32000,-32000) Hidden Window
         ▼
 native/LiveCaptionsBridge.exe (C# / .NET 4.x, JSON-Lines stdin/stdout)
         │
         ▼
 Electron Main Process (src/main/index.js)
-  ├── CaptionPipeline (流式断句与防抖增量拆分)
-  ├── TranslationService (Edge / Google / OpenAI / Ollama / DeepL + LRU + seqId)
+  ├── CaptionPipeline (逗号/句号断句、停顿兜底与 30 条去重窗口)
+  ├── TranslationService (Google / Edge / Ollama think:false / OpenAI / DeepL)
+  ├── PersistentTranslationCache (translation-cache.json 5000 条持久化 LRU)
   ├── ConfigStore (原子写入 config.json 与多屏边界钳位)
   └── Tray + GlobalShortcut + IPC
         │
-        ├──▶ src/renderer/overlay.html  (透明置顶桌面歌词悬浮窗)
-        └──▶ src/renderer/settings.html (紧凑设置与实时调试面板)
+        ├──▶ src/renderer/overlay.html  (全透明桌面歌词悬浮窗 + 右上角齿轮入口)
+        └──▶ src/renderer/settings.html (紧凑设置、测试翻译与缓存管理面板)
 ```
 
 ## 致谢与协议
