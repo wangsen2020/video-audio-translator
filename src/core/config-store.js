@@ -8,6 +8,7 @@ const DEFAULT_CONFIG = Object.freeze({
   autoStartListening: true,
   hideNativeWindow: true,
   closeNativeOnExit: true,
+  sourceLang: 'en-US',
   displayMode: 'bilingual', // 'bilingual' | 'translated' | 'original'
   theme: 'netease-dark', // 'netease-dark' | 'qq-green' | 'pure-white' | 'cinema-gold'
   fontSize: 26,
@@ -59,6 +60,7 @@ function normalizeConfig(raw) {
   if (typeof raw.autoStartListening === 'boolean') base.autoStartListening = raw.autoStartListening;
   if (typeof raw.hideNativeWindow === 'boolean') base.hideNativeWindow = raw.hideNativeWindow;
   if (typeof raw.closeNativeOnExit === 'boolean') base.closeNativeOnExit = raw.closeNativeOnExit;
+  if (typeof raw.sourceLang === 'string' && raw.sourceLang.trim()) base.sourceLang = raw.sourceLang.trim();
   if (VALID_DISPLAY_MODES.has(raw.displayMode)) base.displayMode = raw.displayMode;
   if (VALID_THEMES.has(raw.theme)) base.theme = raw.theme;
 
