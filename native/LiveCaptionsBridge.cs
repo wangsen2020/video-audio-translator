@@ -7,6 +7,7 @@ using System.Text;
 using System.Threading;
 using System.Web.Script.Serialization;
 using System.Windows.Automation;
+using Microsoft.Win32;
 
 namespace LiveCaptionsBridge
 {
@@ -86,6 +87,7 @@ namespace LiveCaptionsBridge
         private static Process _liveCaptionsProcess = null;
         private static bool _launchedByBridge = false;
         private static string _lastRecognitionLang = string.Empty;
+        private static string _targetSourceLang = string.Empty;
 
         private static readonly HashSet<string> ChromeStrings = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
         {
@@ -118,6 +120,10 @@ namespace LiveCaptionsBridge
                 {
                     _closeOnExit = true;
                 }
+                else if (string.Equals(arg, "--lang", StringComparison.OrdinalIgnoreCase) && i + 1 < args.Length)
+                {
+                    _targetSourceLang = args[++i].Trim();
+                }
             }
 
             EmitStatus("starting", "正在启动 Windows 11 实时字幕引擎...");
@@ -147,9 +153,52 @@ namespace LiveCaptionsBridge
             }
         }
 
+        private static bool ApplyCaptionLanguageSetting(string langTag)
+        {
+            if (string.IsNullOrEmpty(langTag)) return false;
+            try
+            {
+                using (RegistryKey key = Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\LiveCaptions\UI"))
+                {
+                    if (key == null) return false;
+                    object curObj = key.GetValue("CaptionLanguage");
+                    string cur = curObj != null ? Convert.ToString(curObj) : string.Empty;
+                    if (!string.Equals(cur, langTag, StringComparison.OrdinalIgnoreCase))
+                    {
+                        key.SetValue("CaptionLanguage", langTag, RegistryValueKind.String);
+                        return true;
+                    }
+                }
+            }
+            catch
+            {
+            }
+            return false;
+        }
+
         private static bool AttachOrLaunchLiveCaptions()
         {
+            bool langChanged = ApplyCaptionLanguageSetting(_targetSourceLang);
             Process[] existing = Process.GetProcessesByName("LiveCaptions");
+            if (existing != null && existing.Length > 0 && langChanged)
+            {
+                for (int i = 0; i < existing.Length; i++)
+                {
+                    try
+                    {
+                        if (!existing[i].HasExited)
+                        {
+                            existing[i].Kill();
+                            existing[i].WaitForExit(1500);
+                        }
+                    }
+                    catch
+                    {
+                    }
+                }
+                existing = new Process[0];
+            }
+
             if (existing != null && existing.Length > 0)
             {
                 _liveCaptionsProcess = existing[0];
