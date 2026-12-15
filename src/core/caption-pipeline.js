@@ -1,12 +1,50 @@
-const SENTENCE_SPLIT_RE = /(?<=[.?!。？！\n])\s*/;
 const TAIL_LIMIT = 15;
+
+const ABBREVIATIONS = new Set([
+  'mr',
+  'mrs',
+  'ms',
+  'dr',
+  'prof',
+  'sr',
+  'jr',
+  'st',
+  'vs',
+  'etc',
+  'no',
+  'fig',
+  'inc',
+  'ltd',
+  'co',
+  'corp',
+  'dept',
+  'est',
+  'approx',
+  'jan',
+  'feb',
+  'mar',
+  'apr',
+  'aug',
+  'sep',
+  'sept',
+  'oct',
+  'nov',
+  'dec',
+  'vol',
+  'al',
+  'eg',
+  'ie'
+]);
+
+const DOTTED_ABBR_RE = /(?:^|[\s(])(?:[A-Za-z]\.){2,}$/;
+const CONJUNCTIONS = [' because ', ' although ', ' however ', ' which ', ' while ', ' and ', ' but ', ' so '];
 
 function normalizeCaptionText(rawText) {
   if (typeof rawText !== 'string') return '';
+  // LiveCaptions inserts '\n' for UI line wraps; normalize line breaks to spaces so abbreviations/sentences stay intact
   return rawText
-    .replace(/\r\n?/g, '\n')
+    .replace(/[\r\n]+/g, ' ')
     .replace(/[ \t]+/g, ' ')
-    .replace(/\n{2,}/g, '\n')
     .trim();
 }
 
@@ -15,6 +53,85 @@ function normalizeFingerprint(s) {
     .toLowerCase()
     .replace(/[^\p{L}\p{N}]+/gu, ' ')
     .trim();
+}
+
+function isAbbreviationBeforeDot(text, dotIdx) {
+  const before = text.slice(0, dotIdx + 1);
+  if (DOTTED_ABBR_RE.test(before)) {
+    return true;
+  }
+  const match = before.match(/(?:^|[\s("'])([A-Za-z]{1,10})\.$/);
+  if (!match) return false;
+  return ABBREVIATIONS.has(match[1].toLowerCase());
+}
+
+function isTerminalPunctuation(text, idx) {
+  const ch = text[idx];
+  if (ch === '。' || ch === '？' || ch === '！') {
+    return true;
+  }
+  if (ch === '?' || ch === '!') {
+    const next = text[idx + 1] || '';
+    return next === '' || /\s|["')\]”’」]/.test(next);
+  }
+  if (ch === '.') {
+    const prev = text[idx - 1] || '';
+    const next = text[idx + 1] || '';
+    if (next === '.') return false;
+    if (prev === '.') {
+      // Closing ellipsis '...' ends a sentence if at end or followed by capitalized next sentence
+      return next === '' || /^\s+[A-Z\u4e00-\u9fa5]/.test(text.slice(idx + 1));
+    }
+    // Decimal / version number like 3.5 or 0.1.5
+    if (/\d/.test(prev) && /\d/.test(next)) return false;
+    // Must be end of text, whitespace, or closing quote before next sentence
+    if (next !== '' && !/\s|["')\]”’」]/.test(next)) return false;
+    // Abbreviations like Mr., Dr., U.S., e.g., i.e.
+    if (isAbbreviationBeforeDot(text, idx)) return false;
+    return true;
+  }
+  return false;
+}
+
+function splitAllSentences(rawText, maxActiveChars = 220) {
+  const normalized = normalizeCaptionText(rawText);
+  if (!normalized) {
+    return {
+      normalized: '',
+      completed: [],
+      active: ''
+    };
+  }
+
+  const completed = [];
+  let start = 0;
+  for (let i = 0; i < normalized.length; i++) {
+    if (isTerminalPunctuation(normalized, i)) {
+      // Consume trailing closing quotes if immediately attached
+      let endIdx = i + 1;
+      while (endIdx < normalized.length && /["')\]”’」]/.test(normalized[endIdx])) {
+        endIdx++;
+      }
+      const seg = normalized.slice(start, endIdx).trim();
+      if (seg) {
+        completed.push(seg);
+      }
+      start = endIdx;
+      while (start < normalized.length && /\s/.test(normalized[start])) {
+        start++;
+      }
+      i = start - 1;
+    }
+  }
+
+  const trailing = normalized.slice(start).trim();
+  const active = trimTailToWindow(trailing, maxActiveChars);
+
+  return {
+    normalized,
+    completed,
+    active
+  };
 }
 
 function trimTailToWindow(text, maxChars) {
@@ -27,44 +144,7 @@ function trimTailToWindow(text, maxChars) {
   return slice.trim();
 }
 
-function splitAllSentences(rawText, maxActiveChars = 160) {
-  const normalized = normalizeCaptionText(rawText);
-  if (!normalized) {
-    return {
-      normalized: '',
-      completed: [],
-      active: ''
-    };
-  }
-
-  const parts = normalized
-    .split(SENTENCE_SPLIT_RE)
-    .map((s) => s.trim())
-    .filter(Boolean);
-
-  if (parts.length === 0) {
-    return { normalized, completed: [], active: '' };
-  }
-
-  const last = parts[parts.length - 1];
-  const lastEndsPunct = /[.?!。？！]$/.test(last);
-
-  if (lastEndsPunct) {
-    return {
-      normalized,
-      completed: parts,
-      active: ''
-    };
-  }
-
-  return {
-    normalized,
-    completed: parts.slice(0, -1),
-    active: trimTailToWindow(last, maxActiveChars)
-  };
-}
-
-function splitCaptionSentences(rawText, maxActiveChars = 160) {
+function splitCaptionSentences(rawText, maxActiveChars = 220) {
   const res = splitAllSentences(rawText, maxActiveChars);
   const committed = res.completed.length > 0 ? res.completed[res.completed.length - 1] : '';
   return {
@@ -74,14 +154,230 @@ function splitCaptionSentences(rawText, maxActiveChars = 160) {
   };
 }
 
+function splitLongUnpunctuatedClause(text, options = {}) {
+  const minWords = options.minWords || 20;
+  const minChars = options.minChars || 120;
+  const clean = String(text || '').trim();
+  if (!clean) return null;
+
+  const words = clean.split(/\s+/).filter(Boolean);
+  if (words.length < minWords && clean.length < minChars) {
+    return null;
+  }
+
+  const minCut = Math.floor(clean.length * 0.35);
+  const maxCut = Math.floor(clean.length * 0.88);
+  const idealCut = Math.floor(clean.length * 0.72);
+
+  let bestIdx = -1;
+  let bestDist = Infinity;
+
+  // 1. Prefer clause punctuation (, ; — -- ， ；)
+  const punctRe = /[,;—，；]|--/g;
+  let m;
+  while ((m = punctRe.exec(clean)) !== null) {
+    const cut = m.index + m[0].length;
+    if (cut >= minCut && cut <= maxCut) {
+      const dist = Math.abs(cut - idealCut);
+      if (dist < bestDist) {
+        bestDist = dist;
+        bestIdx = cut;
+      }
+    }
+  }
+
+  // 2. Fallback to conjunction boundaries
+  if (bestIdx < 0) {
+    const lower = clean.toLowerCase();
+    for (const conj of CONJUNCTIONS) {
+      let from = minCut;
+      while (from < maxCut) {
+        const idx = lower.indexOf(conj, from);
+        if (idx < 0 || idx > maxCut) break;
+        const cut = idx; // split right before conjunction so second half keeps conjunction
+        if (cut >= minCut) {
+          const dist = Math.abs(cut - idealCut);
+          if (dist < bestDist) {
+            bestDist = dist;
+            bestIdx = cut;
+          }
+        }
+        from = idx + conj.length;
+      }
+    }
+  }
+
+  // 3. Hard fallback at nearest space
+  if (bestIdx < 0) {
+    const spaceIdx = clean.lastIndexOf(' ', maxCut);
+    if (spaceIdx >= minCut) {
+      bestIdx = spaceIdx;
+    }
+  }
+
+  if (bestIdx < 0) return null;
+  const head = clean.slice(0, bestIdx).trim();
+  const tail = clean.slice(bestIdx).trim();
+  if (!head || !tail) return null;
+  return { head, tail };
+}
+
+function isSimilarRevision(fpA, fpB) {
+  if (!fpA || !fpB) return false;
+  if (fpA === fpB) return true;
+  if (fpB.startsWith(fpA) || fpA.startsWith(fpB)) {
+    const shorter = Math.min(fpA.length, fpB.length);
+    const longer = Math.max(fpA.length, fpB.length);
+    if (shorter >= 12 && shorter / longer >= 0.5) {
+      return true;
+    }
+  }
+  const wordsA = fpA.split(' ').filter(Boolean);
+  const wordsB = fpB.split(' ').filter(Boolean);
+  if (wordsA.length < 4 || wordsB.length < 4) return false;
+  const setA = new Set(wordsA);
+  let overlap = 0;
+  for (const w of wordsB) {
+    if (setA.has(w)) overlap++;
+  }
+  const ratio = overlap / Math.min(wordsA.length, wordsB.length);
+  return ratio >= 0.72;
+}
+
 class CaptionPipeline {
   constructor(options = {}) {
-    this.maxActiveChars = options.maxActiveChars || 160;
+    this.maxActiveChars = options.maxActiveChars || 220;
+    this.settleMs = options.settleMs !== undefined ? options.settleMs : 300;
+    this.pauseMs = options.pauseMs !== undefined ? options.pauseMs : 1400;
+    this.clauseMinWords = options.clauseMinWords || 20;
+    this.clauseMinChars = options.clauseMinChars || 120;
+    this.nowFn = options.nowFn || Date.now;
+    this.onAsyncCommit = options.onAsyncCommit || null;
+
     this.lastNormalized = '';
     this.lastCommitted = '';
     this.lastActive = '';
     this.prevCompletedFingerprints = [];
+    this.recentEmitted = []; // [{ text, fp }]
     this.isFirstPush = true;
+
+    this.pendingSettling = null; // { text, fp, lastChangedAt }
+    this.settleTimer = null;
+    this.pauseTimer = null;
+    this.consumedActiveFp = '';
+    this.lastActiveRaw = '';
+    this.lastActiveChangedAt = 0;
+  }
+
+  _clearTimers() {
+    if (this.settleTimer) {
+      clearTimeout(this.settleTimer);
+      this.settleTimer = null;
+    }
+    if (this.pauseTimer) {
+      clearTimeout(this.pauseTimer);
+      this.pauseTimer = null;
+    }
+  }
+
+  _recordOrReviseSentence(text) {
+    const fp = normalizeFingerprint(text);
+    if (!fp) return null;
+
+    // Check recent emitted entries (last 4) for live revision / extension of the same sentence
+    for (let i = this.recentEmitted.length - 1; i >= Math.max(0, this.recentEmitted.length - 4); i--) {
+      const prev = this.recentEmitted[i];
+      if (prev.fp === fp) {
+        return null; // exact duplicate
+      }
+      if (isSimilarRevision(prev.fp, fp)) {
+        const previousText = prev.text;
+        prev.text = text;
+        prev.fp = fp;
+        return { kind: 'revise', previousText, text };
+      }
+    }
+
+    this.recentEmitted.push({ text, fp });
+    if (this.recentEmitted.length > 10) {
+      this.recentEmitted.shift();
+    }
+    return { kind: 'commit', text };
+  }
+
+  _scheduleSettleTimer() {
+    if (this.settleTimer) {
+      clearTimeout(this.settleTimer);
+      this.settleTimer = null;
+    }
+    if (!this.pendingSettling || !this.onAsyncCommit || this.settleMs <= 0) return;
+
+    this.settleTimer = setTimeout(() => {
+      this.settleTimer = null;
+      const result = this.flushSettled();
+      if (result && (result.newlyCommitted.length > 0 || result.revisedSentences.length > 0)) {
+        this.onAsyncCommit(result);
+      }
+    }, this.settleMs);
+  }
+
+  _schedulePauseTimer() {
+    if (this.pauseTimer) {
+      clearTimeout(this.pauseTimer);
+      this.pauseTimer = null;
+    }
+    if (!this.lastActive || !this.onAsyncCommit || this.pauseMs <= 0) return;
+
+    this.pauseTimer = setTimeout(() => {
+      this.pauseTimer = null;
+      const result = this.flushPaused();
+      if (result && (result.newlyCommitted.length > 0 || result.revisedSentences.length > 0)) {
+        this.onAsyncCommit(result);
+      }
+    }, this.pauseMs);
+  }
+
+  flushSettled(now = this.nowFn()) {
+    if (!this.pendingSettling) return null;
+    if (now - this.pendingSettling.lastChangedAt < this.settleMs) {
+      return null;
+    }
+    const text = this.pendingSettling.text;
+    this.pendingSettling = null;
+    const op = this._recordOrReviseSentence(text);
+    const newlyCommitted = op && op.kind === 'commit' ? [op.text] : [];
+    const revisedSentences = op && op.kind === 'revise' ? [{ previousText: op.previousText, text: op.text }] : [];
+    if (op) {
+      this.lastCommitted = op.text;
+    }
+    return {
+      newlyCommitted,
+      revisedSentences,
+      active: this.lastActive
+    };
+  }
+
+  flushPaused(now = this.nowFn()) {
+    if (!this.lastActive || this.lastActive.length < 6) return null;
+    if (now - this.lastActiveChangedAt < this.pauseMs) return null;
+
+    const text = this.lastActive;
+    const fp = normalizeFingerprint(text);
+    if (!fp || fp === this.consumedActiveFp) return null;
+
+    this.consumedActiveFp = fp;
+    this.lastActive = '';
+    const op = this._recordOrReviseSentence(text);
+    const newlyCommitted = op && op.kind === 'commit' ? [op.text] : [];
+    const revisedSentences = op && op.kind === 'revise' ? [{ previousText: op.previousText, text: op.text }] : [];
+    if (op) {
+      this.lastCommitted = op.text;
+    }
+    return {
+      newlyCommitted,
+      revisedSentences,
+      active: ''
+    };
   }
 
   _diffNewCompleted(completed) {
@@ -91,7 +387,6 @@ class CaptionPipeline {
     if (this.isFirstPush) {
       this.isFirstPush = false;
       this.prevCompletedFingerprints = fps.slice(-TAIL_LIMIT);
-      // On initial attach, seed history and return at most the last 1 completed sentence
       return [completed[completed.length - 1]];
     }
 
@@ -100,7 +395,6 @@ class CaptionPipeline {
       return completed.slice(-3);
     }
 
-    // Find the longest suffix of prevCompletedFingerprints that matches a prefix of fps
     let overlap = 0;
     const maxOverlap = Math.min(this.prevCompletedFingerprints.length, fps.length);
     for (let k = maxOverlap; k >= 1; k--) {
@@ -121,13 +415,11 @@ class CaptionPipeline {
     if (overlap > 0) {
       newly = completed.slice(overlap);
     } else {
-      // Fallback: find the last anchor from prevCompletedFingerprints anywhere in fps
       const lastPrevFp = this.prevCompletedFingerprints[this.prevCompletedFingerprints.length - 1];
       const anchorIdx = fps.lastIndexOf(lastPrevFp);
       if (anchorIdx >= 0) {
         newly = completed.slice(anchorIdx + 1);
       } else {
-        // Also avoid re-emitting sentences whose fingerprint already appeared in prevCompletedFingerprints
         const seen = new Set(this.prevCompletedFingerprints);
         newly = completed.filter((_, idx) => !seen.has(fps[idx]));
         if (newly.length > 5) {
@@ -136,7 +428,6 @@ class CaptionPipeline {
       }
     }
 
-    // Filter out empty or duplicate fingerprints within the newly extracted batch
     const prevSet = new Set(this.prevCompletedFingerprints);
     const filtered = [];
     for (const s of newly) {
@@ -151,6 +442,7 @@ class CaptionPipeline {
   }
 
   push(rawText) {
+    const now = this.nowFn();
     const parsed = splitAllSentences(rawText, this.maxActiveChars);
     if (!parsed.normalized) {
       return {
@@ -159,6 +451,7 @@ class CaptionPipeline {
         activeChanged: false,
         committed: this.lastCommitted,
         newlyCommitted: [],
+        revisedSentences: [],
         active: this.lastActive,
         displayOriginal: ''
       };
@@ -171,53 +464,168 @@ class CaptionPipeline {
         activeChanged: false,
         committed: this.lastCommitted,
         newlyCommitted: [],
+        revisedSentences: [],
         active: this.lastActive,
         displayOriginal: parsed.active || this.lastCommitted
       };
     }
 
-    const newlyCommitted = this._diffNewCompleted(parsed.completed);
+    const newlyCommitted = [];
+    const revisedSentences = [];
+
+    const rawNewCompleted = this._diffNewCompleted(parsed.completed);
+    const hasTrailingActive = Boolean(parsed.active);
+
+    // Handle pendingSettling: check if the first new sentence is actually a revision of pendingSettling
+    if (this.pendingSettling) {
+      if (rawNewCompleted.length > 0 && isSimilarRevision(this.pendingSettling.fp, normalizeFingerprint(rawNewCompleted[0]))) {
+        // Supersede pendingSettling with the revised text
+        this.pendingSettling = {
+          text: rawNewCompleted[0],
+          fp: normalizeFingerprint(rawNewCompleted[0]),
+          lastChangedAt: now
+        };
+        rawNewCompleted.shift();
+      }
+
+      if (rawNewCompleted.length > 0 || hasTrailingActive) {
+        // Next sentence or active speech moved past pendingSettling -> finalize it immediately
+        const settledText = this.pendingSettling.text;
+        this.pendingSettling = null;
+        const op = this._recordOrReviseSentence(settledText);
+        if (op && op.kind === 'commit') newlyCommitted.push(op.text);
+        else if (op && op.kind === 'revise') revisedSentences.push({ previousText: op.previousText, text: op.text });
+      }
+    }
+
+    if (rawNewCompleted.length > 0) {
+      // All except possibly the very last closed sentence (when no active text yet & settleMs > 0) are definitely closed
+      const commitImmediatelyCount =
+        !hasTrailingActive && this.settleMs > 0 ? rawNewCompleted.length - 1 : rawNewCompleted.length;
+
+      for (let i = 0; i < commitImmediatelyCount; i++) {
+        const op = this._recordOrReviseSentence(rawNewCompleted[i]);
+        if (op && op.kind === 'commit') newlyCommitted.push(op.text);
+        else if (op && op.kind === 'revise') revisedSentences.push({ previousText: op.previousText, text: op.text });
+      }
+
+      if (commitImmediatelyCount < rawNewCompleted.length) {
+        const tailSentence = rawNewCompleted[rawNewCompleted.length - 1];
+        this.pendingSettling = {
+          text: tailSentence,
+          fp: normalizeFingerprint(tailSentence),
+          lastChangedAt: now
+        };
+      }
+    }
+
+    // Handle active unclosed phrase (minus any portion already flushed by pause/clause split)
+    let active = parsed.active;
+    if (active && this.consumedActiveFp) {
+      const activeFp = normalizeFingerprint(active);
+      if (activeFp === this.consumedActiveFp) {
+        active = '';
+      } else if (activeFp.startsWith(this.consumedActiveFp + ' ')) {
+        // Strip consumed prefix words proportionally
+        const consumedWordCount = this.consumedActiveFp.split(' ').filter(Boolean).length;
+        const words = active.split(/\s+/);
+        active = words.slice(consumedWordCount).join(' ').trim();
+      } else if (!this.consumedActiveFp.startsWith(activeFp)) {
+        // Completely new active utterance
+        this.consumedActiveFp = '';
+      }
+    }
+
+    // Long unpunctuated sentence clause split fallback
+    if (active) {
+      const clauseSplit = splitLongUnpunctuatedClause(active, {
+        minWords: this.clauseMinWords,
+        minChars: this.clauseMinChars
+      });
+      if (clauseSplit) {
+        const op = this._recordOrReviseSentence(clauseSplit.head);
+        if (op && op.kind === 'commit') newlyCommitted.push(op.text);
+        else if (op && op.kind === 'revise') revisedSentences.push({ previousText: op.previousText, text: op.text });
+        const headWords = normalizeFingerprint(clauseSplit.head);
+        this.consumedActiveFp = this.consumedActiveFp ? `${this.consumedActiveFp} ${headWords}`.trim() : headWords;
+        active = clauseSplit.tail;
+      }
+    }
+
+    const activeChanged = active !== this.lastActive;
+    if (activeChanged) {
+      this.lastActiveChangedAt = now;
+    }
+
     const committed =
       newlyCommitted.length > 0
         ? newlyCommitted[newlyCommitted.length - 1]
-        : parsed.completed.length > 0
-          ? parsed.completed[parsed.completed.length - 1]
+        : revisedSentences.length > 0
+          ? revisedSentences[revisedSentences.length - 1].text
           : this.lastCommitted;
 
-    const committedChanged = newlyCommitted.length > 0;
-    const activeChanged = parsed.active !== this.lastActive;
+    const committedChanged = newlyCommitted.length > 0 || revisedSentences.length > 0;
 
     this.lastNormalized = parsed.normalized;
     if (committed) {
       this.lastCommitted = committed;
     }
-    this.lastActive = parsed.active;
+    this.lastActive = active;
+    this.lastActiveRaw = parsed.active;
 
-    const displayOriginal = parsed.active || committed;
+    if (this.pendingSettling) {
+      this._scheduleSettleTimer();
+    } else if (this.settleTimer) {
+      clearTimeout(this.settleTimer);
+      this.settleTimer = null;
+    }
+
+    if (active && active.length >= 6) {
+      this._schedulePauseTimer();
+    } else if (this.pauseTimer) {
+      clearTimeout(this.pauseTimer);
+      this.pauseTimer = null;
+    }
+
+    const displayOriginal = active || committed;
     return {
       changed: committedChanged || activeChanged,
       committedChanged,
       activeChanged,
       committed,
       newlyCommitted,
-      active: parsed.active,
+      revisedSentences,
+      active,
       displayOriginal
     };
   }
 
   reset() {
+    this._clearTimers();
     this.lastNormalized = '';
     this.lastCommitted = '';
     this.lastActive = '';
+    this.lastActiveRaw = '';
+    this.lastActiveChangedAt = 0;
+    this.consumedActiveFp = '';
     this.prevCompletedFingerprints = [];
+    this.recentEmitted = [];
+    this.pendingSettling = null;
     this.isFirstPush = true;
+  }
+
+  dispose() {
+    this._clearTimers();
   }
 }
 
 module.exports = {
   normalizeCaptionText,
   normalizeFingerprint,
+  isAbbreviationBeforeDot,
   splitAllSentences,
   splitCaptionSentences,
+  splitLongUnpunctuatedClause,
+  isSimilarRevision,
   CaptionPipeline
 };

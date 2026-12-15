@@ -13,12 +13,14 @@ test('ConfigStore creates, updates, and reloads config atomically', () => {
     assert.equal(initial.theme, DEFAULT_CONFIG.theme);
     assert.equal(initial.fontSize, 20);
     assert.equal(initial.maxHistoryLines, 10);
+    assert.equal(initial.translationTiming, 'sentence');
     assert.equal(initial.sourceLang, 'en-US');
 
     const updated = store.update({
       theme: 'qq-green',
       fontSize: 34,
       maxHistoryLines: 14,
+      translationTiming: 'realtime',
       sourceLang: 'ja-JP',
       bounds: { x: 120, y: 500, width: 900, height: 180 },
       translator: { provider: 'deepl', deeplApiKey: 'abc:fx' }
@@ -26,6 +28,7 @@ test('ConfigStore creates, updates, and reloads config atomically', () => {
     assert.equal(updated.theme, 'qq-green');
     assert.equal(updated.fontSize, 34);
     assert.equal(updated.maxHistoryLines, 14);
+    assert.equal(updated.translationTiming, 'realtime');
     assert.equal(updated.sourceLang, 'ja-JP');
     assert.equal(updated.translator.provider, 'deepl');
     assert.equal(updated.translator.deeplApiKey, 'abc:fx');

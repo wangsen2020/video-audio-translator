@@ -106,6 +106,11 @@
           <option value="openai">OpenAI / Ollama 兼容</option>
           <option value="deepl">DeepL API</option>
         </select>
+        <label class="field-label" for="sel-translation-timing">翻译时机</label>
+        <select id="sel-translation-timing" class="control-select">
+          <option value="sentence">整句完成后翻译（推荐）</option>
+          <option value="realtime">实时追随翻译</option>
+        </select>
       </div>
 
       <div id="openai-fields" class="conditional-block hidden">
