@@ -18,6 +18,7 @@ const rngBgOpacity = document.getElementById('rng-bg-opacity');
 const valBgOpacity = document.getElementById('val-bg-opacity');
 const rngTextOpacity = document.getElementById('rng-text-opacity');
 const valTextOpacity = document.getElementById('val-text-opacity');
+const numMaxLines = document.getElementById('num-max-lines');
 const numAutoHide = document.getElementById('num-autohide');
 
 const selSourceLang = document.getElementById('sel-source-lang');
@@ -72,6 +73,7 @@ function applyConfig(cfg) {
   valBgOpacity.textContent = `${Math.round(cfg.bgOpacity * 100)}%`;
   rngTextOpacity.value = String(cfg.textOpacity);
   valTextOpacity.textContent = `${Math.round(cfg.textOpacity * 100)}%`;
+  numMaxLines.value = String(cfg.maxHistoryLines || 10);
   numAutoHide.value = String(cfg.autoHideSeconds);
 
   selSourceLang.value = cfg.sourceLang || 'en-US';
@@ -199,6 +201,10 @@ rngTextOpacity.addEventListener('input', () => {
   const op = Number(rngTextOpacity.value);
   valTextOpacity.textContent = `${Math.round(op * 100)}%`;
   patchConfig({ textOpacity: op });
+});
+
+numMaxLines.addEventListener('change', () => {
+  patchConfig({ maxHistoryLines: Number(numMaxLines.value) });
 });
 
 numAutoHide.addEventListener('change', () => {

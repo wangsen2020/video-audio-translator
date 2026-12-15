@@ -29,6 +29,7 @@ let configStore = null;
 let bridgeManager = null;
 let captionPipeline = null;
 let translationService = null;
+let activeTranslationService = null;
 
 let overlayWin = null;
 let settingsWin = null;
@@ -38,6 +39,9 @@ let overlayVisible = true;
 let demoPreviewEnabled = false;
 let isQuitting = false;
 let boundsSaveTimer = null;
+let nextLineId = 1;
+let committedLines = [];
+let activeLine = null;
 let latestCaptionState = {
   original: '',
   translated: '',
@@ -87,7 +91,11 @@ function getRuntimeState() {
     visible: overlayVisible,
     locked: cfg ? cfg.locked : false,
     demoPreview: demoPreviewEnabled,
-    latestCaption: latestCaptionState.original ? latestCaptionState : null
+    latestCaption: latestCaptionState.original ? latestCaptionState : null,
+    captionsState: {
+      committedLines,
+      activeLine
+    }
   };
 }
 
@@ -158,11 +166,18 @@ function createOverlayWindow() {
 
   overlayWin.loadFile(path.join(__dirname, '..', 'renderer', 'overlay.html'));
   overlayWin.webContents.on('did-finish-load', () => {
-    if (overlayWin && !overlayWin.isDestroyed() && latestCaptionState.original) {
-      overlayWin.webContents.send('vat:caption', {
-        ...latestCaptionState,
-        translating: false
-      });
+    if (overlayWin && !overlayWin.isDestroyed()) {
+      if (committedLines.length > 0 || activeLine) {
+        overlayWin.webContents.send('vat:captions-state', {
+          committedLines,
+          activeLine
+        });
+      } else if (latestCaptionState.original) {
+        overlayWin.webContents.send('vat:caption', {
+          ...latestCaptionState,
+          translating: false
+        });
+      }
     }
   });
 
@@ -331,9 +346,26 @@ async function startListening() {
 async function stopListening() {
   await bridgeManager.stop();
   captionPipeline.reset();
+  if (activeTranslationService) {
+    activeTranslationService.dispose();
+    activeTranslationService = new TranslationService({
+      fetchImpl: (url, init) => net.fetch(url, init),
+      throttleMs: 750
+    });
+  }
+  activeLine = null;
+  sendToAllWindows('vat:captions-state', { committedLines, activeLine });
   refreshTrayMenu();
   sendToAllWindows('vat:status', getRuntimeState());
   return getRuntimeState();
+}
+
+function trimCommittedLinesToBufferCap() {
+  const cfg = configStore.get();
+  const cap = (cfg.maxHistoryLines || 10) + 5;
+  if (committedLines.length > cap) {
+    committedLines = committedLines.slice(committedLines.length - cap);
+  }
 }
 
 function handleCaptionEvent(msg) {
@@ -341,59 +373,118 @@ function handleCaptionEvent(msg) {
   const parsed = captionPipeline.push(msg.text || '');
   if (!parsed.changed) return;
 
-  const original = parsed.displayOriginal || parsed.committed || '';
-  if (!original) return;
+  const isOriginalOnly = cfg.displayMode === 'original';
+  const newlyCommitted = Array.isArray(parsed.newlyCommitted) ? parsed.newlyCommitted : [];
 
-  latestCaptionState = {
-    ...latestCaptionState,
-    original,
-    ts: msg.ts || Date.now()
-  };
+  // 1. Append newly completed sentences as permanent locked lines and translate each independently
+  for (const sentence of newlyCommitted) {
+    const lineId = nextLineId++;
+    const lineObj = {
+      id: lineId,
+      original: sentence,
+      translated: isOriginalOnly ? '' : '…',
+      providerUsed: '',
+      translating: !isOriginalOnly,
+      committedAt: Date.now()
+    };
+    committedLines.push(lineObj);
+    trimCommittedLinesToBufferCap();
 
-  sendToAllWindows('vat:caption', {
-    original,
-    translated: latestCaptionState.translated,
-    providerUsed: latestCaptionState.providerUsed,
-    ts: latestCaptionState.ts,
-    translating: cfg.displayMode !== 'original'
-  });
-
-  if (cfg.displayMode === 'original') {
-    return;
-  }
-
-  const textToTranslate = parsed.active || parsed.committed;
-  const immediate = Boolean(parsed.committedChanged && !parsed.active);
-
-  translationService.scheduleTranslate(
-    textToTranslate,
-    cfg.translator,
-    immediate,
-    (res) => {
+    if (!isOriginalOnly) {
+      translationService
+        .translateDirect(sentence, cfg.translator)
+        .then((res) => {
+          const target = committedLines.find((l) => l.id === lineId);
+          if (!target) return;
+          target.translated = res.text;
+          target.providerUsed = res.providerUsed;
+          target.translating = false;
+          latestCaptionState = {
+            original: target.original,
+            translated: target.translated,
+            providerUsed: target.providerUsed,
+            ts: Date.now()
+          };
+          sendToAllWindows('vat:caption-line-update', {
+            id: lineId,
+            original: target.original,
+            translated: target.translated,
+            providerUsed: target.providerUsed,
+            translating: false
+          });
+        })
+        .catch((err) => {
+          const target = committedLines.find((l) => l.id === lineId);
+          if (!target) return;
+          target.translated = `[翻译暂不可用: ${err.message}]`;
+          target.providerUsed = 'error';
+          target.translating = false;
+          sendToAllWindows('vat:caption-line-update', {
+            id: lineId,
+            original: target.original,
+            translated: target.translated,
+            providerUsed: 'error',
+            translating: false
+          });
+        });
+    } else {
       latestCaptionState = {
-        original,
-        translated: res.text,
-        providerUsed: res.providerUsed,
+        original: sentence,
+        translated: '',
+        providerUsed: 'original',
         ts: Date.now()
       };
-      sendToAllWindows('vat:caption', {
-        original,
-        translated: res.text,
-        providerUsed: res.providerUsed,
-        ts: latestCaptionState.ts,
-        translating: false
-      });
-    },
-    (err) => {
-      sendToAllWindows('vat:caption', {
-        original,
-        translated: `[翻译暂不可用: ${err.message}]`,
-        providerUsed: 'error',
-        ts: Date.now(),
-        translating: false
-      });
     }
-  );
+  }
+
+  // 2. Handle active in-progress utterance separately (750ms throttle, skip tiny <6 char fragments)
+  if (!parsed.active) {
+    activeLine = null;
+  } else {
+    const prevActiveTranslated = activeLine && activeLine.translated ? activeLine.translated : '';
+    activeLine = {
+      original: parsed.active,
+      translated: isOriginalOnly ? '' : prevActiveTranslated || '…',
+      translating: !isOriginalOnly && parsed.active.length >= 6
+    };
+
+    if (!isOriginalOnly && parsed.active.length >= 6) {
+      activeTranslationService.scheduleTranslate(
+        parsed.active,
+        cfg.translator,
+        false,
+        (res) => {
+          if (!activeLine || activeLine.original !== parsed.active) {
+            // Even if activeLine grew slightly since dispatch, update text smoothly while still active
+            if (!activeLine) return;
+          }
+          activeLine = {
+            original: activeLine.original,
+            translated: res.text,
+            translating: false
+          };
+          latestCaptionState = {
+            original: activeLine.original,
+            translated: res.text,
+            providerUsed: res.providerUsed,
+            ts: Date.now()
+          };
+          sendToAllWindows('vat:captions-state', {
+            committedLines,
+            activeLine
+          });
+        },
+        () => {
+          // Keep previous partial translation on transient active error to avoid flicker
+        }
+      );
+    }
+  }
+
+  sendToAllWindows('vat:captions-state', {
+    committedLines,
+    activeLine
+  });
 }
 
 function registerIpc() {
@@ -448,6 +539,13 @@ function registerIpc() {
     const res = await translationService.translateDirect(text, cfg.translator);
     return { source: text, ...res };
   });
+  ipcMain.handle('vat:clear-captions', () => {
+    committedLines = [];
+    activeLine = null;
+    latestCaptionState = { original: '', translated: '', providerUsed: '', ts: 0 };
+    sendToAllWindows('vat:captions-state', { committedLines: [], activeLine: null });
+    return true;
+  });
 }
 
 app.on('second-instance', () => {
@@ -467,6 +565,7 @@ app.on('before-quit', async (e) => {
   e.preventDefault();
   globalShortcut.unregisterAll();
   if (translationService) translationService.dispose();
+  if (activeTranslationService) activeTranslationService.dispose();
   if (bridgeManager) {
     try {
       await bridgeManager.stop();
@@ -484,7 +583,12 @@ app.whenReady().then(async () => {
 
   captionPipeline = new CaptionPipeline();
   translationService = new TranslationService({
-    fetchImpl: (url, init) => net.fetch(url, init)
+    fetchImpl: (url, init) => net.fetch(url, init),
+    throttleMs: 0
+  });
+  activeTranslationService = new TranslationService({
+    fetchImpl: (url, init) => net.fetch(url, init),
+    throttleMs: 750
   });
   bridgeManager = new BridgeManager();
 

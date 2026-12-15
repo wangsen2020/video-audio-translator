@@ -11,17 +11,19 @@ const DEFAULT_CONFIG = Object.freeze({
   sourceLang: 'en-US',
   displayMode: 'bilingual', // 'bilingual' | 'translated' | 'original'
   theme: 'netease-dark', // 'netease-dark' | 'qq-green' | 'pure-white' | 'cinema-gold'
-  fontSize: 26,
+  fontSize: 20,
   originalFontSize: 15,
-  bgOpacity: 0,
+  bgOpacity: 0.45,
   textOpacity: 1,
-  autoHideSeconds: 5,
+  autoHideSeconds: 0,
+  maxHistoryLines: 10,
+  lineExpireSeconds: 5,
   locked: false,
   bounds: {
     x: null,
     y: null,
-    width: 860,
-    height: 156
+    width: 880,
+    height: 380
   },
   shortcuts: {
     toggleVisible: 'Alt+L',
@@ -69,6 +71,8 @@ function normalizeConfig(raw) {
   base.bgOpacity = Number(clampNumber(raw.bgOpacity, 0, 0.9, base.bgOpacity).toFixed(2));
   base.textOpacity = Number(clampNumber(raw.textOpacity, 0.3, 1, base.textOpacity).toFixed(2));
   base.autoHideSeconds = Math.round(clampNumber(raw.autoHideSeconds, 0, 60, base.autoHideSeconds));
+  base.maxHistoryLines = Math.round(clampNumber(raw.maxHistoryLines, 3, 25, base.maxHistoryLines));
+  base.lineExpireSeconds = Math.round(clampNumber(raw.lineExpireSeconds, 2, 30, base.lineExpireSeconds));
   if (typeof raw.locked === 'boolean') base.locked = raw.locked;
 
   if (raw.bounds && typeof raw.bounds === 'object') {

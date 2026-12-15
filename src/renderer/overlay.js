@@ -6,18 +6,24 @@ const MODE_LABELS = {
 };
 
 const rootEl = document.getElementById('overlay-root');
+const lyricStage = document.getElementById('lyric-stage');
+const lyricList = document.getElementById('lyric-list');
+const placeholderEl = document.getElementById('placeholder-line');
+const activeEl = document.getElementById('active-line');
+const activeOrigEl = document.getElementById('active-original');
+const activeTransEl = document.getElementById('active-translated');
+
 const btnListen = document.getElementById('btn-listen');
 const listenSpinner = document.getElementById('listen-spinner');
 const listenLabel = document.getElementById('listen-label');
 const btnMode = document.getElementById('btn-mode');
 const btnFontDec = document.getElementById('btn-font-dec');
 const btnFontInc = document.getElementById('btn-font-inc');
+const btnClear = document.getElementById('btn-clear');
 const btnLock = document.getElementById('btn-lock');
 const btnSettings = document.getElementById('btn-settings');
 const btnHide = document.getElementById('btn-hide');
 const toastBanner = document.getElementById('toast-banner');
-const originalLine = document.getElementById('original-line');
-const translatedLine = document.getElementById('translated-line');
 
 let currentConfig = null;
 let currentState = {
@@ -30,6 +36,10 @@ let idleTimer = null;
 let toastTimer = null;
 let isHovering = false;
 let listenBusy = false;
+
+// Map of committed line id -> { id, el, origEl, transEl, committedAt, expiring }
+const renderedLines = new Map();
+const dismissedIds = new Set();
 
 function showToast(text, durationMs = 4200) {
   if (!text) return;
@@ -80,20 +90,13 @@ function applyConfig(cfg) {
 
   btnMode.textContent = MODE_LABELS[cfg.displayMode] || '双语';
 
-  if (cfg.displayMode === 'translated') {
-    originalLine.classList.add('hidden');
-    translatedLine.classList.remove('hidden');
-  } else if (cfg.displayMode === 'original') {
-    originalLine.classList.remove('hidden');
-    translatedLine.classList.add('hidden');
-  } else {
-    originalLine.classList.remove('hidden');
-    translatedLine.classList.remove('hidden');
-  }
+  lyricList.classList.remove('mode-bilingual', 'mode-translated', 'mode-original');
+  lyricList.classList.add(`mode-${cfg.displayMode || 'bilingual'}`);
 
   rootEl.classList.toggle('is-locked', Boolean(cfg.locked));
   btnLock.textContent = cfg.locked ? '已锁定' : '穿透';
 
+  enforceLineCap();
   scheduleAutoFade();
 }
 
@@ -118,18 +121,146 @@ function applyState(st) {
   scheduleAutoFade();
 }
 
-function renderCaption(payload) {
-  if (!payload) return;
-  wakeOverlay();
-  if (payload.original) {
-    originalLine.textContent = payload.original;
-  }
-  if (payload.translated) {
-    translatedLine.textContent = payload.translated;
-  } else if (payload.translating) {
-    translatedLine.textContent = '…';
+function scrollToBottomIfNeeded() {
+  const distFromBottom = lyricStage.scrollHeight - lyricStage.scrollTop - lyricStage.clientHeight;
+  if (!isHovering || distFromBottom < 80) {
+    lyricStage.scrollTop = lyricStage.scrollHeight;
   }
 }
+
+function expireLineEntry(entry) {
+  if (!entry || entry.expiring) return;
+  entry.expiring = true;
+  dismissedIds.add(entry.id);
+  renderedLines.delete(entry.id);
+  entry.el.classList.add('is-expiring');
+  setTimeout(() => {
+    if (entry.el && entry.el.parentNode) {
+      entry.el.parentNode.removeChild(entry.el);
+    }
+    updatePlaceholderVisibility();
+  }, 300);
+}
+
+function enforceLineCap() {
+  const maxLines = (currentConfig && currentConfig.maxHistoryLines) || 10;
+  if (renderedLines.size <= maxLines) return;
+  const sorted = Array.from(renderedLines.values()).sort((a, b) => a.id - b.id);
+  const excess = sorted.length - maxLines;
+  for (let i = 0; i < excess; i++) {
+    expireLineEntry(sorted[i]);
+  }
+}
+
+function updatePlaceholderVisibility() {
+  const hasLines = renderedLines.size > 0 || !activeEl.classList.contains('hidden');
+  placeholderEl.classList.toggle('hidden', hasLines);
+}
+
+function upsertCommittedLine(item) {
+  if (!item || dismissedIds.has(item.id)) return;
+  let entry = renderedLines.get(item.id);
+  if (entry) {
+    if (entry.origEl.textContent !== item.original) {
+      entry.origEl.textContent = item.original || '';
+    }
+    const nextTrans = item.translated || '';
+    if (entry.transEl.textContent !== nextTrans) {
+      entry.transEl.textContent = nextTrans;
+    }
+    return;
+  }
+
+  const el = document.createElement('div');
+  el.className = 'lyric-item';
+  el.dataset.lineId = String(item.id);
+
+  const origEl = document.createElement('div');
+  origEl.className = 'lyric-original';
+  origEl.textContent = item.original || '';
+
+  const transEl = document.createElement('div');
+  transEl.className = 'lyric-translated';
+  transEl.textContent = item.translated || '';
+
+  el.appendChild(origEl);
+  el.appendChild(transEl);
+  lyricList.insertBefore(el, activeEl);
+
+  entry = {
+    id: item.id,
+    el,
+    origEl,
+    transEl,
+    committedAt: item.committedAt || Date.now(),
+    expiring: false
+  };
+  renderedLines.set(item.id, entry);
+}
+
+function clearAllLines() {
+  for (const entry of renderedLines.values()) {
+    if (entry.el && entry.el.parentNode) {
+      entry.el.parentNode.removeChild(entry.el);
+    }
+  }
+  renderedLines.clear();
+  dismissedIds.clear();
+  activeEl.classList.add('hidden');
+  activeOrigEl.textContent = '';
+  activeTransEl.textContent = '';
+  updatePlaceholderVisibility();
+}
+
+function renderCaptionsState(payload) {
+  if (!payload) return;
+  wakeOverlay();
+
+  const lines = Array.isArray(payload.committedLines) ? payload.committedLines : [];
+  if (lines.length === 0 && !payload.activeLine) {
+    clearAllLines();
+    return;
+  }
+
+  for (const item of lines) {
+    upsertCommittedLine(item);
+  }
+  enforceLineCap();
+
+  if (payload.activeLine && payload.activeLine.original) {
+    activeOrigEl.textContent = payload.activeLine.original;
+    activeTransEl.textContent = payload.activeLine.translated || '';
+    activeEl.classList.remove('hidden');
+  } else {
+    activeEl.classList.add('hidden');
+  }
+
+  updatePlaceholderVisibility();
+  scrollToBottomIfNeeded();
+}
+
+function renderSingleCaptionFallback(payload) {
+  if (!payload) return;
+  wakeOverlay();
+  placeholderEl.classList.remove('hidden');
+  const orig = placeholderEl.querySelector('.lyric-original');
+  const trans = placeholderEl.querySelector('.lyric-translated');
+  if (orig && payload.original) orig.textContent = payload.original;
+  if (trans && payload.translated) trans.textContent = payload.translated;
+}
+
+// Time-based expiry ONLY begins once retained lines reach maxHistoryLines (e.g. 10 lines)
+setInterval(() => {
+  if (isHovering || !currentConfig) return;
+  const maxLines = currentConfig.maxHistoryLines || 10;
+  if (renderedLines.size < maxLines) return;
+  const expireMs = (currentConfig.lineExpireSeconds || 5) * 1000;
+  const sorted = Array.from(renderedLines.values()).sort((a, b) => a.id - b.id);
+  const oldest = sorted[0];
+  if (oldest && Date.now() - oldest.committedAt >= expireMs) {
+    expireLineEntry(oldest);
+  }
+}, 1000);
 
 rootEl.addEventListener('mouseenter', () => {
   isHovering = true;
@@ -152,10 +283,11 @@ btnListen.addEventListener('click', async () => {
     const nextState = await window.vatApi.toggleListening();
     listenBusy = false;
     applyState(nextState);
-    if (nextState.listening) {
-      originalLine.textContent = 'Listening to system audio via Windows 11 LiveCaptions...';
-      translatedLine.textContent = '正在聆听系统声音，播放视频后将实时显示中文字幕';
-      wakeOverlay();
+    if (nextState.listening && renderedLines.size === 0) {
+      renderSingleCaptionFallback({
+        original: 'Listening to system audio via Windows 11 LiveCaptions...',
+        translated: '正在聆听系统声音，播放视频后将实时保留并翻译中文字幕'
+      });
     }
   } finally {
     listenBusy = false;
@@ -189,6 +321,11 @@ btnFontInc.addEventListener('click', async () => {
   applyConfig(updated);
 });
 
+btnClear.addEventListener('click', async () => {
+  await window.vatApi.clearCaptions();
+  clearAllLines();
+});
+
 btnLock.addEventListener('click', async () => {
   if (!currentConfig) return;
   await window.vatApi.setLocked(!currentConfig.locked);
@@ -204,14 +341,19 @@ btnHide.addEventListener('click', () => {
 
 window.vatApi.onConfig((cfg) => applyConfig(cfg));
 window.vatApi.onStatus((st) => applyState(st));
-window.vatApi.onCaption((cap) => renderCaption(cap));
+window.vatApi.onCaptionsState((state) => renderCaptionsState(state));
+window.vatApi.onCaptionLineUpdate((item) => {
+  upsertCommittedLine(item);
+  scrollToBottomIfNeeded();
+});
+window.vatApi.onCaption((cap) => renderSingleCaptionFallback(cap));
 window.vatApi.onToast((msg) => showToast(msg && msg.text));
 window.vatApi.onDemoPreview((payload) => {
   currentState.demoPreview = Boolean(payload && payload.enabled);
   if (currentState.demoPreview) {
-    renderCaption({
-      original: 'This floating desktop lyric overlay stays clear over any video player.',
-      translated: '桌面歌词式悬浮字幕已开启预览：可透明、自由拖动、无声淡出与鼠标穿透'
+    renderSingleCaptionFallback({
+      original: 'This floating desktop lyric overlay retains context lines cleanly.',
+      translated: '桌面歌词式悬浮字幕已开启预览：顶部吸边操作栏、稳定保留10行上下文与防闪烁翻译'
     });
   } else {
     scheduleAutoFade();
@@ -222,7 +364,9 @@ window.vatApi.onDemoPreview((payload) => {
   const [cfg, st] = await Promise.all([window.vatApi.getConfig(), window.vatApi.getState()]);
   applyConfig(cfg);
   applyState(st);
-  if (st && st.latestCaption && (st.latestCaption.translated || st.latestCaption.original)) {
-    renderCaption(st.latestCaption);
+  if (st && st.captionsState && (st.captionsState.committedLines.length > 0 || st.captionsState.activeLine)) {
+    renderCaptionsState(st.captionsState);
+  } else if (st && st.latestCaption && (st.latestCaption.translated || st.latestCaption.original)) {
+    renderSingleCaptionFallback(st.latestCaption);
   }
 })();

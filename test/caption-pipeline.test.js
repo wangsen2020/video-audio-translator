@@ -26,3 +26,21 @@ test('CaptionPipeline avoids duplicate emits on whitespace-only differences', ()
   assert.equal(c.changed, true);
   assert.ok(c.active.length <= 60);
 });
+
+test('CaptionPipeline seeds historical buffer on first push and extracts multi-sentence increments cleanly', () => {
+  const pipeline = new CaptionPipeline();
+  // First attach sees 3 old sentences + active phrase -> only emits last 1 completed sentence
+  const first = pipeline.push('Old one. Old two. Current sentence. Starting next');
+  assert.deepEqual(first.newlyCommitted, ['Current sentence.']);
+  assert.equal(first.active, 'Starting next');
+
+  // Minor punctuation/casing edit in previous completed sentence should NOT re-emit it
+  const tweak = pipeline.push('Old one. Old two. Current sentence! Starting next phrase');
+  assert.deepEqual(tweak.newlyCommitted, []);
+  assert.equal(tweak.active, 'Starting next phrase');
+
+  // Two newly completed sentences arrive while rolling buffer drops 'Old one.'
+  const next = pipeline.push('Old two. Current sentence! Starting next phrase. And another one. Trailing');
+  assert.deepEqual(next.newlyCommitted, ['Starting next phrase.', 'And another one.']);
+  assert.equal(next.active, 'Trailing');
+});
