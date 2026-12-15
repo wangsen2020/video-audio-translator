@@ -85,6 +85,7 @@ namespace LiveCaptionsBridge
         private static IntPtr _hwnd = IntPtr.Zero;
         private static Process _liveCaptionsProcess = null;
         private static bool _launchedByBridge = false;
+        private static string _lastRecognitionLang = string.Empty;
 
         private static readonly HashSet<string> ChromeStrings = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
         {
@@ -286,7 +287,21 @@ namespace LiveCaptionsBridge
                             lastText = normalized;
                             if (normalized.Length > 0 && !ChromeStrings.Contains(normalized))
                             {
-                                EmitCaption(normalized);
+                                bool isBanner;
+                                string bannerLang = ExtractReadyBannerLang(normalized, out isBanner);
+                                if (isBanner)
+                                {
+                                    if (!string.IsNullOrEmpty(bannerLang) &&
+                                        !string.Equals(bannerLang, _lastRecognitionLang, StringComparison.Ordinal))
+                                    {
+                                        _lastRecognitionLang = bannerLang;
+                                        EmitStatus("listening", string.Format("语音识别监听中（系统识别语言：{0}）", bannerLang), bannerLang);
+                                    }
+                                }
+                                else
+                                {
+                                    EmitCaption(normalized);
+                                }
                             }
                         }
                     }
@@ -294,6 +309,32 @@ namespace LiveCaptionsBridge
 
                 Thread.Sleep(120);
             }
+        }
+
+        private static string ExtractReadyBannerLang(string text, out bool isBanner)
+        {
+            isBanner = false;
+            if (string.IsNullOrEmpty(text)) return string.Empty;
+
+            const string zhPrefix = "已准备好在";
+            const string zhSuffix = "中显示实时字幕";
+            if (text.StartsWith(zhPrefix, StringComparison.Ordinal) &&
+                text.EndsWith(zhSuffix, StringComparison.Ordinal))
+            {
+                isBanner = true;
+                int start = zhPrefix.Length;
+                int len = text.Length - zhPrefix.Length - zhSuffix.Length;
+                return len > 0 ? text.Substring(start, len).Trim() : string.Empty;
+            }
+
+            const string enPrefix = "Ready to show live captions in";
+            if (text.StartsWith(enPrefix, StringComparison.OrdinalIgnoreCase))
+            {
+                isBanner = true;
+                return text.Substring(enPrefix.Length).Trim().TrimEnd('.');
+            }
+
+            return string.Empty;
         }
 
         private static bool DetectNeedsLanguagePack(AutomationElement root)
@@ -539,12 +580,16 @@ namespace LiveCaptionsBridge
             return (long)(DateTime.UtcNow - epoch).TotalMilliseconds;
         }
 
-        private static void EmitStatus(string state, string message)
+        private static void EmitStatus(string state, string message, string recognitionLang = null)
         {
             Dictionary<string, object> payload = new Dictionary<string, object>();
             payload["type"] = "status";
             payload["state"] = state;
             payload["message"] = message;
+            if (!string.IsNullOrEmpty(recognitionLang))
+            {
+                payload["recognitionLang"] = recognitionLang;
+            }
             payload["ts"] = NowEpochMs();
             WriteJsonLine(payload);
         }

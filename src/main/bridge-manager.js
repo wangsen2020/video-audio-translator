@@ -23,6 +23,7 @@ class BridgeManager extends EventEmitter {
     this.stopping = false;
     this.state = 'idle';
     this.message = '未启动监听';
+    this.recognitionLang = '';
   }
 
   isRunning() {
@@ -33,7 +34,8 @@ class BridgeManager extends EventEmitter {
     return {
       running: this.isRunning(),
       state: this.state,
-      message: this.message
+      message: this.message,
+      recognitionLang: this.recognitionLang
     };
   }
 
@@ -89,6 +91,9 @@ class BridgeManager extends EventEmitter {
             if (msg.type === 'status') {
               this.state = msg.state || 'unknown';
               this.message = msg.message || '';
+              if (msg.recognitionLang) {
+                this.recognitionLang = msg.recognitionLang;
+              }
               this.emit('status', msg);
               if (msg.state === 'listening' || msg.state === 'needs_language_pack' || msg.state === 'error') {
                 clearTimeout(startupTimer);

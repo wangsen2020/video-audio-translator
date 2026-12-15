@@ -66,11 +66,23 @@ function sendToAllWindows(channel, payload) {
 
 function getRuntimeState() {
   const cfg = configStore ? configStore.get() : null;
-  const bridgeStatus = bridgeManager ? bridgeManager.getStatus() : { running: false, state: 'idle', message: '' };
+  const bridgeStatus = bridgeManager
+    ? bridgeManager.getStatus()
+    : { running: false, state: 'idle', message: '', recognitionLang: '' };
+  let bridgeMessage = bridgeStatus.message;
+  if (
+    bridgeStatus.recognitionLang &&
+    cfg &&
+    String(cfg.translator.targetLang || '').toLowerCase().startsWith('zh') &&
+    /中文|chinese/i.test(bridgeStatus.recognitionLang)
+  ) {
+    bridgeMessage = `系统识别语言当前为「${bridgeStatus.recognitionLang}」：若要看英文视频，请点“显示系统原生窗”→ 齿轮 → 字幕语言 → 选 English`;
+  }
   return {
     listening: bridgeStatus.running,
     bridgeState: bridgeStatus.state,
-    bridgeMessage: bridgeStatus.message,
+    bridgeMessage,
+    recognitionLang: bridgeStatus.recognitionLang || '',
     visible: overlayVisible,
     locked: cfg ? cfg.locked : false,
     demoPreview: demoPreviewEnabled
@@ -173,7 +185,7 @@ function createOrFocusSettingsWindow() {
   const icon = nativeImage.createFromPath(getAssetsPath('icon.png'));
   settingsWin = new BrowserWindow({
     width: 560,
-    height: 640,
+    height: 700,
     minWidth: 520,
     minHeight: 500,
     title: '桌面实时翻译字幕 - 设置',
@@ -461,9 +473,15 @@ app.whenReady().then(async () => {
 
   bridgeManager.on('status', (st) => {
     refreshTrayMenu();
-    sendToAllWindows('vat:status', getRuntimeState());
+    const rt = getRuntimeState();
+    sendToAllWindows('vat:status', rt);
     if (st && st.state === 'needs_language_pack') {
       sendToAllWindows('vat:toast', { text: st.message });
+    } else if (st && st.recognitionLang && /中文|chinese/i.test(st.recognitionLang)) {
+      const cfgNow = configStore.get();
+      if (String(cfgNow.translator.targetLang || '').toLowerCase().startsWith('zh')) {
+        sendToAllWindows('vat:toast', { text: rt.bridgeMessage });
+      }
     }
   });
   bridgeManager.on('caption', handleCaptionEvent);
