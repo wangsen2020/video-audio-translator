@@ -238,14 +238,46 @@ class DeepLTranslator {
 
 class TranslationService {
   constructor(options = {}) {
+    this.nowFn = options.nowFn || Date.now;
     this.edge = new EdgeTranslator(options);
     this.google = new GoogleTranslator(options);
     this.openai = new OpenAITranslator(options);
     this.deepl = new DeepLTranslator(options);
     this.cache = new LruCache(options.maxCacheSize || 500);
-    this.debounceMs = options.debounceMs !== undefined ? options.debounceMs : 280;
+    const configuredThrottle =
+      options.throttleMs !== undefined
+        ? options.throttleMs
+        : options.debounceMs !== undefined
+          ? options.debounceMs
+          : 220;
+    this.throttleMs = configuredThrottle;
+    this.cooldownMs = options.cooldownMs !== undefined ? options.cooldownMs : 5 * 60 * 1000;
+    this.providerCooldowns = new Map();
+
     this.latestSeqId = 0;
-    this.debounceTimer = null;
+    this.lastRenderedSeq = 0;
+    this.lastDispatchAt = 0;
+    this.lastDispatchedText = '';
+    this.inFlight = false;
+    this.pendingTask = null;
+    this.throttleTimer = null;
+    this.disposed = false;
+  }
+
+  isProviderCoolingDown(name) {
+    const until = this.providerCooldowns.get(name);
+    if (!until) return false;
+    if (this.nowFn() >= until) {
+      this.providerCooldowns.delete(name);
+      return false;
+    }
+    return true;
+  }
+
+  markProviderFailed(name) {
+    if (this.cooldownMs > 0) {
+      this.providerCooldowns.set(name, this.nowFn() + this.cooldownMs);
+    }
   }
 
   buildCacheKey(text, cfg) {
@@ -289,17 +321,27 @@ class TranslationService {
       resultText = await this.deepl.translate(clean, targetLang, cfg);
       providerUsed = 'deepl';
     } else {
-      // 'auto': Edge first, Google fallback
-      try {
-        resultText = await this.edge.translate(clean, targetLang);
-        providerUsed = 'edge';
-      } catch (edgeErr) {
+      // 'auto': try Google first (fast & reliable), fall back to Edge, skipping cooled-down providers
+      const candidates = [
+        { name: 'google', impl: this.google },
+        { name: 'edge', impl: this.edge }
+      ];
+      const ordered = candidates.filter((c) => !this.isProviderCoolingDown(c.name));
+      const tryList = ordered.length > 0 ? ordered : candidates;
+      const errors = [];
+      for (const candidate of tryList) {
         try {
-          resultText = await this.google.translate(clean, targetLang);
-          providerUsed = 'google';
-        } catch (googleErr) {
-          throw new Error(`Auto translate failed (Edge: ${edgeErr.message}; Google: ${googleErr.message})`);
+          resultText = await candidate.impl.translate(clean, targetLang);
+          providerUsed = candidate.name;
+          this.providerCooldowns.delete(candidate.name);
+          break;
+        } catch (err) {
+          this.markProviderFailed(candidate.name);
+          errors.push(`${candidate.name}: ${err.message}`);
         }
+      }
+      if (!resultText) {
+        throw new Error(`Auto translate failed (${errors.join('; ')})`);
       }
     }
 
@@ -307,45 +349,98 @@ class TranslationService {
     return { text: resultText, providerUsed, cached: false };
   }
 
+  _dispatchTask(task) {
+    if (this.disposed || !task) return;
+    this.inFlight = true;
+    this.lastDispatchAt = this.nowFn();
+    this.lastDispatchedText = task.text;
+
+    this.translateDirect(task.text, task.translatorConfig)
+      .then((res) => {
+        if (this.disposed) return;
+        if (task.seqId > this.lastRenderedSeq) {
+          this.lastRenderedSeq = task.seqId;
+          if (task.onResult) {
+            task.onResult({ ...res, seqId: task.seqId, sourceText: task.text });
+          }
+        }
+      })
+      .catch((err) => {
+        if (this.disposed) return;
+        if (task.seqId > this.lastRenderedSeq && task.onError) {
+          task.onError(err, task.seqId);
+        }
+      })
+      .finally(() => {
+        this.inFlight = false;
+        if (this.disposed) return;
+        if (this.pendingTask) {
+          const next = this.pendingTask;
+          this.pendingTask = null;
+          if (next.text && next.text !== this.lastDispatchedText) {
+            this._dispatchTask(next);
+          }
+        }
+      });
+  }
+
   scheduleTranslate(text, translatorConfig, immediate, onResult, onError) {
-    if (this.debounceTimer) {
-      clearTimeout(this.debounceTimer);
-      this.debounceTimer = null;
-    }
+    const clean = String(text || '').trim();
+    if (!clean) return this.latestSeqId;
 
     const seqId = ++this.latestSeqId;
-    const run = async () => {
-      try {
-        const res = await this.translateDirect(text, translatorConfig);
-        if (seqId !== this.latestSeqId) {
-          return; // stale out-of-order response dropped
-        }
+    const cfg = translatorConfig || {};
+    const cachedVal = this.cache.get(this.buildCacheKey(clean, cfg));
+    if (cachedVal) {
+      if (seqId > this.lastRenderedSeq) {
+        this.lastRenderedSeq = seqId;
         if (onResult) {
-          onResult({ ...res, seqId, sourceText: text });
-        }
-      } catch (err) {
-        if (seqId !== this.latestSeqId) return;
-        if (onError) {
-          onError(err, seqId);
+          onResult({ text: cachedVal.text, providerUsed: cachedVal.providerUsed, cached: true, seqId, sourceText: clean });
         }
       }
-    };
+      return seqId;
+    }
 
-    if (immediate || this.debounceMs <= 0) {
-      run();
-    } else {
-      this.debounceTimer = setTimeout(() => {
-        this.debounceTimer = null;
-        run();
-      }, this.debounceMs);
+    const task = { seqId, text: clean, translatorConfig: cfg, onResult, onError };
+
+    if (this.inFlight) {
+      this.pendingTask = task;
+      return seqId;
+    }
+
+    const elapsed = this.nowFn() - this.lastDispatchAt;
+    if (immediate || this.throttleMs <= 0 || elapsed >= this.throttleMs) {
+      if (this.throttleTimer) {
+        clearTimeout(this.throttleTimer);
+        this.throttleTimer = null;
+      }
+      this.pendingTask = null;
+      this._dispatchTask(task);
+      return seqId;
+    }
+
+    this.pendingTask = task;
+    if (!this.throttleTimer) {
+      const waitMs = Math.max(1, this.throttleMs - elapsed);
+      this.throttleTimer = setTimeout(() => {
+        this.throttleTimer = null;
+        if (this.disposed || this.inFlight) return;
+        const next = this.pendingTask;
+        this.pendingTask = null;
+        if (next) {
+          this._dispatchTask(next);
+        }
+      }, waitMs);
     }
     return seqId;
   }
 
   dispose() {
-    if (this.debounceTimer) {
-      clearTimeout(this.debounceTimer);
-      this.debounceTimer = null;
+    this.disposed = true;
+    this.pendingTask = null;
+    if (this.throttleTimer) {
+      clearTimeout(this.throttleTimer);
+      this.throttleTimer = null;
     }
   }
 }
