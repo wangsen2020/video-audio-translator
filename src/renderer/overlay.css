@@ -15,8 +15,8 @@ body {
 }
 
 :root {
-  --lyric-font-size: 20px;
-  --original-font-size: 14px;
+  --lyric-font-size: 16px;
+  --original-font-size: 13px;
   --overlay-bg-opacity: 0.45;
   --lyric-text-opacity: 1;
 }
@@ -50,147 +50,44 @@ body {
   opacity: 1;
 }
 
-/* Top-docked out-of-flow hover control bar (zero reserved space when hidden) */
-.hover-toolbar {
+/* Top-right out-of-flow settings button (real no-drag HTCLIENT hit area) */
+.corner-settings-btn {
   position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
-  z-index: 20;
-  width: 100%;
-  margin: 0;
-  padding: 6px 10px;
-  border-radius: 12px 12px 0 0;
-  background: rgba(14, 20, 32, 0.94);
-  border-bottom: 1px solid rgba(255, 255, 255, 0.14);
-  display: flex;
-  align-items: center;
-  justify-content: flex-start;
-  opacity: 0;
-  transform: translateY(-4px);
-  pointer-events: none;
-  transition: opacity 0.18s ease, transform 0.18s ease;
-}
-
-.overlay-root:hover .hover-toolbar,
-.overlay-root.force-toolbar .hover-toolbar {
-  opacity: 1;
-  transform: translateY(0);
-  pointer-events: auto;
-}
-
-.overlay-root.is-locked .hover-toolbar {
-  opacity: 0 !important;
-  pointer-events: none !important;
-}
-
-.toolbar-group {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  margin: 0 -10px -6px 0;
-}
-
-.toolbar-group > * {
-  margin: 0 10px 6px 0;
-}
-
-.drag-handle {
-  height: 30px;
-  padding: 0 10px;
-  border-radius: 8px;
-  background: rgba(255, 255, 255, 0.08);
-  color: #cbd5e1;
-  font-size: 12px;
-  line-height: 30px;
-  display: inline-flex;
-  align-items: center;
-  cursor: move;
-  -webkit-app-region: drag;
-  white-space: nowrap;
-}
-
-.drag-dots {
-  margin-right: 4px;
-  letter-spacing: -1px;
-  color: #94a3b8;
-}
-
-.tb-btn {
-  height: 30px;
-  padding: 0 10px;
-  border-radius: 8px;
+  top: 8px;
+  right: 8px;
+  z-index: 30;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border-radius: 7px;
   border: 1px solid rgba(255, 255, 255, 0.16);
-  background: rgba(255, 255, 255, 0.08);
-  color: #f1f5f9;
+  background: rgba(15, 23, 42, 0.55);
+  color: #e2e8f0;
   font-size: 12px;
   line-height: 1;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   cursor: pointer;
-  white-space: nowrap;
+  opacity: 0.55;
+  pointer-events: auto;
   -webkit-app-region: no-drag;
-  transition: background-color 0.15s ease, border-color 0.15s ease;
+  transition: opacity 0.18s ease, background-color 0.15s ease, border-color 0.15s ease;
 }
 
-.tb-btn:hover:not(:disabled) {
-  background: rgba(255, 255, 255, 0.18);
-  border-color: rgba(255, 255, 255, 0.32);
+.corner-settings-btn:hover {
+  opacity: 1;
+  background: rgba(30, 41, 59, 0.92);
+  border-color: rgba(255, 255, 255, 0.35);
 }
 
-.tb-btn:disabled {
-  opacity: 0.6;
-  cursor: wait;
-}
-
-.tb-btn-square {
-  padding: 0 9px;
-}
-
-.tb-btn-primary {
-  background: rgba(34, 197, 94, 0.22);
-  border-color: rgba(74, 222, 128, 0.45);
-}
-
-.tb-btn-primary.is-active {
-  background: rgba(16, 185, 129, 0.34);
-  border-color: rgba(52, 211, 153, 0.72);
-}
-
-.status-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: #94a3b8;
-  margin-right: 6px;
-  flex-shrink: 0;
-}
-
-.tb-btn-primary.is-active .status-dot {
-  background: #4ade80;
-  box-shadow: 0 0 8px rgba(74, 222, 128, 0.9);
-}
-
-.btn-spinner {
-  width: 11px;
-  height: 11px;
-  border: 2px solid rgba(255, 255, 255, 0.3);
-  border-top-color: #ffffff;
-  border-radius: 50%;
-  margin-right: 6px;
-  animation: spin 0.7s linear infinite;
-  flex-shrink: 0;
-}
-
-@keyframes spin {
-  to {
-    transform: rotate(360deg);
-  }
+.overlay-root.is-locked .corner-settings-btn {
+  opacity: 0 !important;
+  pointer-events: none !important;
 }
 
 .toast-banner {
-  margin: 6px 12px 0 12px;
+  margin: 8px 44px 0 12px;
   padding: 6px 12px;
   border-radius: 8px;
   background: rgba(15, 23, 42, 0.9);
@@ -206,7 +103,7 @@ body {
   flex: 0 1 auto;
   min-height: 0;
   width: 100%;
-  padding: 10px 14px 12px 14px;
+  padding: 10px 44px 12px 14px;
   overflow-y: auto;
   overflow-x: hidden;
   opacity: var(--lyric-text-opacity);

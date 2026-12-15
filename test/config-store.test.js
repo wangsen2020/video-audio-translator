@@ -11,7 +11,8 @@ test('ConfigStore creates, updates, and reloads config atomically', () => {
     const store = new ConfigStore(dir);
     const initial = store.load();
     assert.equal(initial.theme, DEFAULT_CONFIG.theme);
-    assert.equal(initial.fontSize, 20);
+    assert.equal(initial.fontSize, 16);
+    assert.equal(initial.originalFontSize, 13);
     assert.equal(initial.maxHistoryLines, 10);
     assert.equal(initial.translationTiming, 'sentence');
     assert.equal(initial.sourceLang, 'en-US');

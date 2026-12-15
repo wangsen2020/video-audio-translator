@@ -1,10 +1,3 @@
-const MODE_ORDER = ['bilingual', 'translated', 'original'];
-const MODE_LABELS = {
-  bilingual: '双语',
-  translated: '仅中文',
-  original: '仅原文'
-};
-
 const rootEl = document.getElementById('overlay-root');
 const lyricStage = document.getElementById('lyric-stage');
 const lyricList = document.getElementById('lyric-list');
@@ -12,17 +5,7 @@ const placeholderEl = document.getElementById('placeholder-line');
 const activeEl = document.getElementById('active-line');
 const activeOrigEl = document.getElementById('active-original');
 const activeTransEl = document.getElementById('active-translated');
-
-const btnListen = document.getElementById('btn-listen');
-const listenSpinner = document.getElementById('listen-spinner');
-const listenLabel = document.getElementById('listen-label');
-const btnMode = document.getElementById('btn-mode');
-const btnFontDec = document.getElementById('btn-font-dec');
-const btnFontInc = document.getElementById('btn-font-inc');
-const btnClear = document.getElementById('btn-clear');
-const btnLock = document.getElementById('btn-lock');
-const btnSettings = document.getElementById('btn-settings');
-const btnHide = document.getElementById('btn-hide');
+const btnCornerSettings = document.getElementById('btn-corner-settings');
 const toastBanner = document.getElementById('toast-banner');
 
 let currentConfig = null;
@@ -35,7 +18,6 @@ let currentState = {
 let idleTimer = null;
 let toastTimer = null;
 let isHovering = false;
-let listenBusy = false;
 
 // Map of committed line id -> { id, el, origEl, transEl, committedAt, expiring }
 const renderedLines = new Map();
@@ -88,13 +70,10 @@ function applyConfig(cfg) {
   document.documentElement.style.setProperty('--overlay-bg-opacity', String(cfg.bgOpacity));
   document.documentElement.style.setProperty('--lyric-text-opacity', String(cfg.textOpacity));
 
-  btnMode.textContent = MODE_LABELS[cfg.displayMode] || '双语';
-
   lyricList.classList.remove('mode-bilingual', 'mode-translated', 'mode-original');
   lyricList.classList.add(`mode-${cfg.displayMode || 'bilingual'}`);
 
   rootEl.classList.toggle('is-locked', Boolean(cfg.locked));
-  btnLock.textContent = cfg.locked ? '已锁定' : '穿透';
 
   enforceLineCap();
   scheduleAutoFade();
@@ -103,17 +82,6 @@ function applyConfig(cfg) {
 function applyState(st) {
   if (!st) return;
   currentState = { ...currentState, ...st };
-
-  if (!listenBusy) {
-    btnListen.classList.toggle('is-active', Boolean(st.listening));
-    listenLabel.textContent = st.listening ? '监听中' : '开启监听';
-  }
-
-  if (!st.listening && !st.demoPreview) {
-    rootEl.classList.add('force-toolbar');
-  } else {
-    rootEl.classList.remove('force-toolbar');
-  }
 
   if (st.bridgeState === 'needs_language_pack' && st.bridgeMessage) {
     showToast(st.bridgeMessage, 12000);
@@ -272,71 +240,8 @@ rootEl.addEventListener('mouseleave', () => {
   scheduleAutoFade();
 });
 
-btnListen.addEventListener('click', async () => {
-  if (listenBusy) return;
-  listenBusy = true;
-  const starting = !currentState.listening;
-  btnListen.disabled = true;
-  listenSpinner.classList.remove('hidden');
-  listenLabel.textContent = starting ? '启动中…' : '停止中…';
-  try {
-    const nextState = await window.vatApi.toggleListening();
-    listenBusy = false;
-    applyState(nextState);
-    if (nextState.listening && renderedLines.size === 0) {
-      renderSingleCaptionFallback({
-        original: 'Listening to system audio via Windows 11 LiveCaptions...',
-        translated: '正在聆听系统声音，播放视频后将实时保留并翻译中文字幕'
-      });
-    }
-  } finally {
-    listenBusy = false;
-    btnListen.disabled = false;
-    listenSpinner.classList.add('hidden');
-    applyState(currentState);
-  }
-});
-
-btnMode.addEventListener('click', async () => {
-  if (!currentConfig) return;
-  const idx = MODE_ORDER.indexOf(currentConfig.displayMode);
-  const nextMode = MODE_ORDER[(idx + 1) % MODE_ORDER.length];
-  const updated = await window.vatApi.updateConfig({ displayMode: nextMode });
-  applyConfig(updated);
-});
-
-btnFontDec.addEventListener('click', async () => {
-  if (!currentConfig) return;
-  const nextFont = Math.max(16, currentConfig.fontSize - 2);
-  const nextOrig = Math.max(11, currentConfig.originalFontSize - 1);
-  const updated = await window.vatApi.updateConfig({ fontSize: nextFont, originalFontSize: nextOrig });
-  applyConfig(updated);
-});
-
-btnFontInc.addEventListener('click', async () => {
-  if (!currentConfig) return;
-  const nextFont = Math.min(52, currentConfig.fontSize + 2);
-  const nextOrig = Math.min(30, currentConfig.originalFontSize + 1);
-  const updated = await window.vatApi.updateConfig({ fontSize: nextFont, originalFontSize: nextOrig });
-  applyConfig(updated);
-});
-
-btnClear.addEventListener('click', async () => {
-  await window.vatApi.clearCaptions();
-  clearAllLines();
-});
-
-btnLock.addEventListener('click', async () => {
-  if (!currentConfig) return;
-  await window.vatApi.setLocked(!currentConfig.locked);
-});
-
-btnSettings.addEventListener('click', () => {
+btnCornerSettings.addEventListener('click', () => {
   window.vatApi.openSettings();
-});
-
-btnHide.addEventListener('click', () => {
-  window.vatApi.setVisible(false);
 });
 
 window.vatApi.onConfig((cfg) => applyConfig(cfg));
@@ -353,7 +258,7 @@ window.vatApi.onDemoPreview((payload) => {
   if (currentState.demoPreview) {
     renderSingleCaptionFallback({
       original: 'This floating desktop lyric overlay retains context lines cleanly.',
-      translated: '桌面歌词式悬浮字幕已开启预览：顶部吸边操作栏、稳定保留10行上下文与防闪烁翻译'
+      translated: '桌面歌词式悬浮字幕已开启预览：极简右上角设置入口、稳定保留10行上下文与整句防闪烁翻译'
     });
   } else {
     scheduleAutoFade();

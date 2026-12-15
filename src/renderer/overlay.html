@@ -8,26 +8,18 @@
 </head>
 <body class="theme-netease-dark">
   <div id="overlay-root" class="overlay-root">
-    <div id="hover-toolbar" class="hover-toolbar" role="toolbar" aria-label="字幕控制条">
-      <div class="toolbar-group">
-        <div class="drag-handle" title="按住拖动字幕位置">
-          <span class="drag-dots">⋮⋮</span>
-          <span>拖动</span>
-        </div>
-        <button id="btn-listen" class="tb-btn tb-btn-primary" type="button" title="一键开启/停止语音识别监听">
-          <span id="listen-dot" class="status-dot"></span>
-          <span id="listen-spinner" class="btn-spinner hidden" aria-hidden="true"></span>
-          <span id="listen-label">开启监听</span>
-        </button>
-        <button id="btn-mode" class="tb-btn" type="button" title="切换显示模式">仅中文</button>
-        <button id="btn-font-dec" class="tb-btn tb-btn-square" type="button" title="减小字号">A-</button>
-        <button id="btn-font-inc" class="tb-btn tb-btn-square" type="button" title="增大字号">A+</button>
-        <button id="btn-clear" class="tb-btn" type="button" title="清空当前历史字幕">清空</button>
-        <button id="btn-lock" class="tb-btn" type="button" title="锁定后鼠标可直接点穿操作下方视频">穿透</button>
-        <button id="btn-settings" class="tb-btn" type="button" title="打开设置面板">设置</button>
-        <button id="btn-hide" class="tb-btn" type="button" title="隐藏字幕 (Alt+L 恢复)">隐藏</button>
-      </div>
-    </div>
+    <button
+      id="btn-corner-settings"
+      class="corner-settings-btn"
+      type="button"
+      title="打开设置"
+      aria-label="打开设置"
+    >
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <circle cx="12" cy="12" r="3"></circle>
+        <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+      </svg>
+    </button>
 
     <div id="toast-banner" class="toast-banner hidden" role="status" aria-live="polite"></div>
 
@@ -35,7 +27,7 @@
       <div id="lyric-list" class="lyric-list mode-bilingual">
         <div id="placeholder-line" class="lyric-item lyric-placeholder">
           <div class="lyric-original">Ready to translate live video &amp; audio speech in real time.</div>
-          <div class="lyric-translated">点击「开启监听」或播放任意英文视频，实时中文字幕将如桌面歌词般浮现</div>
+          <div class="lyric-translated">播放任意英文视频，实时中文字幕将如桌面歌词般浮现（右上角齿轮可打开设置）</div>
         </div>
         <div id="active-line" class="lyric-item is-active hidden">
           <div id="active-original" class="lyric-original"></div>
