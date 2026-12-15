@@ -11,8 +11,9 @@ const {
   net
 } = require('electron');
 const { ConfigStore, clampBounds } = require('../core/config-store');
-const { CaptionPipeline } = require('../core/caption-pipeline');
+const { CaptionPipeline, normalizeFingerprint, isSimilarRevision } = require('../core/caption-pipeline');
 const { TranslationService } = require('../core/translator');
+const { PersistentTranslationCache } = require('../core/translation-cache');
 const { BridgeManager } = require('./bridge-manager');
 
 const isTestMode = process.env.VAT_TEST_MODE === '1' || process.argv.includes('--no-autostart');
@@ -28,6 +29,7 @@ if (!isTestMode) {
 let configStore = null;
 let bridgeManager = null;
 let captionPipeline = null;
+let translationCache = null;
 let translationService = null;
 let activeTranslationService = null;
 
@@ -358,6 +360,7 @@ async function stopListening() {
     activeTranslationService.dispose();
     activeTranslationService = new TranslationService({
       fetchImpl: (url, init) => net.fetch(url, init),
+      cacheStore: translationCache,
       throttleMs: 750
     });
   }
@@ -376,13 +379,59 @@ function trimCommittedLinesToBufferCap() {
   }
 }
 
+function findMatchingCommittedLine(text) {
+  const fpTarget = normalizeFingerprint(text);
+  if (!fpTarget) return null;
+  for (let i = committedLines.length - 1; i >= 0; i--) {
+    const line = committedLines[i];
+    if (line.original === text) return line;
+    const fpExisting = normalizeFingerprint(line.original);
+    if (fpExisting === fpTarget || isSimilarRevision(fpExisting, fpTarget)) {
+      return line;
+    }
+  }
+  return null;
+}
+
 function translateCommittedLine(lineObj, cfg) {
   const lineId = lineObj.id;
   translationService
     .translateDirect(lineObj.original, cfg.translator)
     .then((res) => {
-      const target = committedLines.find((l) => l.id === lineId);
-      if (!target) return;
+      const targetIdx = committedLines.findIndex((l) => l.id === lineId);
+      if (targetIdx < 0) return;
+      const target = committedLines[targetIdx];
+
+      // Post-translation semantic dedup across all retained committed lines
+      const resFp = normalizeFingerprint(res.text);
+      if (resFp) {
+        const dup = committedLines.find((other) => {
+          if (other.id === lineId || !other.translated || other.translated === '…') return false;
+          const otherFp = normalizeFingerprint(other.translated);
+          return otherFp === resFp || isSimilarRevision(otherFp, resFp);
+        });
+        if (dup) {
+          if (res.text.length > dup.translated.length) {
+            dup.original = target.original;
+            dup.translated = res.text;
+            dup.providerUsed = res.providerUsed;
+            dup.translating = false;
+          }
+          committedLines.splice(targetIdx, 1);
+          latestCaptionState = {
+            original: dup.original,
+            translated: dup.translated,
+            providerUsed: dup.providerUsed,
+            ts: Date.now()
+          };
+          sendToAllWindows('vat:captions-state', {
+            committedLines,
+            activeLine
+          });
+          return;
+        }
+      }
+
       target.translated = res.text;
       target.providerUsed = res.providerUsed;
       target.translating = false;
@@ -419,10 +468,10 @@ function translateCommittedLine(lineObj, cfg) {
 function applyPipelineBatch(parsed, cfg) {
   const isOriginalOnly = cfg.displayMode === 'original';
   const isSentenceMode = cfg.translationTiming !== 'realtime';
-  const newlyCommitted = Array.isArray(parsed.newlyCommitted) ? parsed.newlyCommitted : [];
+  const newlyCommitted = Array.isArray(parsed.newlyCommitted) ? parsed.newlyCommitted.slice() : [];
   const revisedSentences = Array.isArray(parsed.revisedSentences) ? parsed.revisedSentences : [];
 
-  // 1. Apply in-place revisions to recently committed sentences (prevents duplicate stacked lines)
+  // 1. Apply in-place revisions to matching committed lines (exact, fingerprint, or near-duplicate)
   for (const rev of revisedSentences) {
     let target = null;
     for (let i = committedLines.length - 1; i >= 0; i--) {
@@ -430,6 +479,9 @@ function applyPipelineBatch(parsed, cfg) {
         target = committedLines[i];
         break;
       }
+    }
+    if (!target) {
+      target = findMatchingCommittedLine(rev.previousText) || findMatchingCommittedLine(rev.text);
     }
     if (target) {
       target.original = rev.text;
@@ -449,8 +501,27 @@ function applyPipelineBatch(parsed, cfg) {
     }
   }
 
-  // 2. Append newly completed sentences as permanent locked lines
+  // 2. Append newly completed sentences only when not duplicating/near-duplicating existing lines
   for (const sentence of newlyCommitted) {
+    const existingDup = findMatchingCommittedLine(sentence);
+    if (existingDup) {
+      if (sentence.length > existingDup.original.length) {
+        existingDup.original = sentence;
+        if (!isOriginalOnly) {
+          existingDup.translating = true;
+          translateCommittedLine(existingDup, cfg);
+        }
+        sendToAllWindows('vat:caption-line-update', {
+          id: existingDup.id,
+          original: existingDup.original,
+          translated: existingDup.translated,
+          providerUsed: existingDup.providerUsed,
+          translating: existingDup.translating
+        });
+      }
+      continue;
+    }
+
     const lineId = nextLineId++;
     const lineObj = {
       id: lineId,
@@ -590,6 +661,17 @@ function registerIpc() {
     const res = await translationService.translateDirect(text, cfg.translator);
     return { source: text, ...res };
   });
+  ipcMain.handle('vat:get-cache-stats', () => {
+    return translationCache ? translationCache.getStats() : translationService.getCacheStats();
+  });
+  ipcMain.handle('vat:clear-cache', () => {
+    if (translationCache) {
+      translationCache.clear();
+      return translationCache.getStats();
+    }
+    translationService.clearCache();
+    return translationService.getCacheStats();
+  });
   ipcMain.handle('vat:clear-captions', () => {
     committedLines = [];
     activeLine = null;
@@ -618,6 +700,7 @@ app.on('before-quit', async (e) => {
   if (captionPipeline) captionPipeline.dispose();
   if (translationService) translationService.dispose();
   if (activeTranslationService) activeTranslationService.dispose();
+  if (translationCache) translationCache.flushSync();
   if (bridgeManager) {
     try {
       await bridgeManager.stop();
@@ -641,12 +724,21 @@ app.whenReady().then(async () => {
       applyPipelineBatch(batch, configStore.get());
     }
   });
+  translationCache = new PersistentTranslationCache({
+    filePath: path.join(configDir, 'translation-cache.json'),
+    maxSize: 5000,
+    flushDelayMs: 1200
+  });
+  translationCache.load();
+
   translationService = new TranslationService({
     fetchImpl: (url, init) => net.fetch(url, init),
+    cacheStore: translationCache,
     throttleMs: 0
   });
   activeTranslationService = new TranslationService({
     fetchImpl: (url, init) => net.fetch(url, init),
+    cacheStore: translationCache,
     throttleMs: 750
   });
   bridgeManager = new BridgeManager();

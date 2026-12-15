@@ -145,6 +145,28 @@ class GoogleTranslator {
   }
 }
 
+function stripThinkTags(text) {
+  return String(text || '')
+    .replace(/<think>[\s\S]*?<\/think>/gi, '')
+    .trim();
+}
+
+function isOllamaBaseUrl(baseUrl) {
+  const clean = String(baseUrl || '').trim();
+  return /:11434(?:\/|$)/i.test(clean) || /\/api\/chat(?:\/|$)/i.test(clean);
+}
+
+function resolveOllamaChatUrl(baseUrl) {
+  const clean = String(baseUrl || 'http://127.0.0.1:11434')
+    .trim()
+    .replace(/\/+$/, '')
+    .replace(/\/v1\/chat\/completions$/i, '')
+    .replace(/\/chat\/completions$/i, '')
+    .replace(/\/v1$/i, '')
+    .replace(/\/api\/chat$/i, '');
+  return `${clean}/api/chat`;
+}
+
 class OpenAITranslator {
   constructor(options = {}) {
     this.fetchImpl = options.fetchImpl || globalThis.fetch;
@@ -152,7 +174,7 @@ class OpenAITranslator {
 
   async translate(text, targetLang, cfg = {}) {
     const baseUrl = String(cfg.openaiBaseUrl || 'http://127.0.0.1:11434/v1').replace(/\/+$/, '');
-    const model = cfg.openaiModel || 'qwen2.5:7b';
+    const model = cfg.openaiModel || 'qwen3:8b-local';
     const apiKey = cfg.openaiApiKey || '';
     const prompt = cfg.openaiPrompt || DEFAULT_OPENAI_PROMPT;
     const langLabel = languageDisplayName(targetLang);
@@ -164,38 +186,70 @@ class OpenAITranslator {
       headers.Authorization = `Bearer ${apiKey}`;
     }
 
+    const messages = [
+      {
+        role: 'system',
+        content: `${prompt}\nTarget language: ${langLabel}.`
+      },
+      {
+        role: 'user',
+        content: text
+      }
+    ];
+
+    if (isOllamaBaseUrl(baseUrl)) {
+      const endpoint = resolveOllamaChatUrl(baseUrl);
+      const res = await this.fetchImpl(endpoint, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          model,
+          stream: false,
+          think: false,
+          keep_alive: '30m',
+          options: {
+            temperature: 0.1,
+            num_predict: 256
+          },
+          messages
+        })
+      });
+      if (!res.ok) {
+        throw new Error(`Ollama HTTP ${res.status}`);
+      }
+      const data = await res.json();
+      const rawContent = data && data.message && data.message.content;
+      const content = stripThinkTags(rawContent);
+      if (!content) {
+        throw new Error('Ollama returned empty content');
+      }
+      return content;
+    }
+
     const res = await this.fetchImpl(`${baseUrl}/chat/completions`, {
       method: 'POST',
       headers,
       body: JSON.stringify({
         model,
         temperature: 0.1,
-        messages: [
-          {
-            role: 'system',
-            content: `${prompt}\nTarget language: ${langLabel}.`
-          },
-          {
-            role: 'user',
-            content: text
-          }
-        ]
+        messages
       })
     });
     if (!res.ok) {
       throw new Error(`OpenAI/Ollama HTTP ${res.status}`);
     }
     const data = await res.json();
-    const content =
+    const rawContent =
       data &&
       data.choices &&
       data.choices[0] &&
       data.choices[0].message &&
       data.choices[0].message.content;
+    const content = stripThinkTags(rawContent);
     if (!content) {
       throw new Error('OpenAI/Ollama returned empty content');
     }
-    return String(content).trim();
+    return content;
   }
 }
 
@@ -243,7 +297,7 @@ class TranslationService {
     this.google = new GoogleTranslator(options);
     this.openai = new OpenAITranslator(options);
     this.deepl = new DeepLTranslator(options);
-    this.cache = new LruCache(options.maxCacheSize || 500);
+    this.cache = options.cacheStore || new LruCache(options.maxCacheSize || 500);
     const configuredThrottle =
       options.throttleMs !== undefined
         ? options.throttleMs
@@ -283,13 +337,33 @@ class TranslationService {
   buildCacheKey(text, cfg) {
     const provider = cfg.provider || 'auto';
     const targetLang = cfg.targetLang || 'zh-Hans';
+    const normalizedText = String(text || '')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .toLowerCase();
     const extra =
       provider === 'openai'
         ? `${cfg.openaiBaseUrl || ''}|${cfg.openaiModel || ''}|${cfg.openaiPrompt || ''}`
         : provider === 'deepl'
           ? 'deepl'
           : '';
-    return `${provider}::${targetLang}::${extra}::${text}`;
+    return `${provider}::${targetLang}::${extra}::${normalizedText}`;
+  }
+
+  getCacheStats() {
+    if (typeof this.cache.getStats === 'function') {
+      return this.cache.getStats();
+    }
+    return {
+      size: this.cache.map ? this.cache.map.size : 0,
+      hits: 0,
+      misses: 0,
+      maxSize: this.cache.maxSize || 500
+    };
+  }
+
+  clearCache() {
+    this.cache.clear();
   }
 
   async translateDirect(text, translatorConfig = {}) {
@@ -442,6 +516,9 @@ class TranslationService {
       clearTimeout(this.throttleTimer);
       this.throttleTimer = null;
     }
+    if (this.cache && typeof this.cache.flushSync === 'function') {
+      this.cache.flushSync();
+    }
   }
 }
 
@@ -453,5 +530,8 @@ module.exports = {
   TranslationService,
   LruCache,
   mapGoogleTargetLang,
-  mapDeepLTargetLang
+  mapDeepLTargetLang,
+  stripThinkTags,
+  isOllamaBaseUrl,
+  resolveOllamaChatUrl
 };

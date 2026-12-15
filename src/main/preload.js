@@ -22,6 +22,8 @@ contextBridge.exposeInMainWorld('vatApi', {
   openSettings: () => ipcRenderer.invoke('vat:open-settings'),
   setDemoPreview: (enabled) => ipcRenderer.invoke('vat:set-demo-preview', Boolean(enabled)),
   testTranslation: (sampleText) => ipcRenderer.invoke('vat:test-translation', sampleText),
+  getCacheStats: () => ipcRenderer.invoke('vat:get-cache-stats'),
+  clearCache: () => ipcRenderer.invoke('vat:clear-cache'),
   clearCaptions: () => ipcRenderer.invoke('vat:clear-captions'),
   onCaption: (cb) => subscribe('vat:caption', cb),
   onCaptionsState: (cb) => subscribe('vat:captions-state', cb),
