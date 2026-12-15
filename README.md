@@ -4,7 +4,10 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 [![Platform: Windows 11](https://img.shields.io/badge/Platform-Windows%2011%2022H2%2B-0078D4.svg)](#运行要求)
-[![Version](https://img.shields.io/badge/Version-0.2.1-0f766e.svg)](package.json)
+[![Version](https://img.shields.io/badge/Version-0.2.2-0f766e.svg)](package.json)
+[![Website: GoodExts](https://img.shields.io/badge/GoodExts-%E5%AE%98%E7%BD%91%E4%BB%8B%E7%BB%8D-1d9bf0.svg)](https://goodexts.com/zh/video-audio-translator)
+
+> **官网介绍页**：[GoodExts · Video Audio Translator 中文介绍](https://goodexts.com/zh/video-audio-translator) ｜ [English Page](https://goodexts.com/video-audio-translator) ｜ [GoodExts 工具合集](https://goodexts.com/)
 
 ## 效果对比与界面预览
 
@@ -90,7 +93,8 @@ Electron Main Process (src/main/index.js)
         └──▶ src/renderer/settings.html (紧凑设置、测试翻译与缓存管理面板)
 ```
 
-## 致谢与协议
+## 官网介绍与协议
 
+- **产品官网（GoodExts）**：[https://goodexts.com/video-audio-translator](https://goodexts.com/video-audio-translator)（[简体中文介绍页](https://goodexts.com/zh/video-audio-translator)）
 - 本项目的 Windows 11 LiveCaptions UIA 监听与原生窗口隐藏思路致敬开源项目 [SakiRinn/LiveCaptions-Translator](https://github.com/SakiRinn/LiveCaptions-Translator)（Apache License 2.0）。
 - 本项目基于 [MIT License](LICENSE) 开源。

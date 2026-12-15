@@ -1,7 +1,8 @@
 {
   "name": "video-audio-translator",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "description": "Windows 11 music-player desktop lyric style real-time speech translation overlay powered by native LiveCaptions UIA",
+  "homepage": "https://goodexts.com/video-audio-translator",
   "main": "src/main/index.js",
   "scripts": {
     "build:bridge": "powershell -ExecutionPolicy Bypass -File scripts/build-bridge.ps1",
