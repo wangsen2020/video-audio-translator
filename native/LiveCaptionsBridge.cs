@@ -1,0 +1,571 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Threading;
+using System.Web.Script.Serialization;
+using System.Windows.Automation;
+
+namespace LiveCaptionsBridge
+{
+    internal static class NativeMethods
+    {
+        public const int GWL_EXSTYLE = -20;
+        public const long WS_EX_TOOLWINDOW = 0x00000080L;
+        public const long WS_EX_APPWINDOW = 0x00040000L;
+
+        public const int SW_HIDE = 0;
+        public const int SW_SHOWNORMAL = 1;
+        public const int SW_MINIMIZE = 6;
+        public const int SW_RESTORE = 9;
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        public static extern IntPtr FindWindow(string lpClassName, string lpWindowName);
+
+        [DllImport("user32.dll")]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        public static extern bool IsWindow(IntPtr hWnd);
+
+        [DllImport("user32.dll")]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        public static extern bool IsIconic(IntPtr hWnd);
+
+        [DllImport("user32.dll")]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+
+        [DllImport("user32.dll")]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        public static extern bool SetForegroundWindow(IntPtr hWnd);
+
+        [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW", SetLastError = true)]
+        public static extern IntPtr GetWindowLongPtr64(IntPtr hWnd, int nIndex);
+
+        [DllImport("user32.dll", EntryPoint = "SetWindowLongPtrW", SetLastError = true)]
+        public static extern IntPtr SetWindowLongPtr64(IntPtr hWnd, int nIndex, IntPtr dwNewLong);
+
+        [DllImport("user32.dll", EntryPoint = "GetWindowLongW", SetLastError = true)]
+        public static extern int GetWindowLong32(IntPtr hWnd, int nIndex);
+
+        [DllImport("user32.dll", EntryPoint = "SetWindowLongW", SetLastError = true)]
+        public static extern int SetWindowLong32(IntPtr hWnd, int nIndex, int dwNewLong);
+
+        public static long GetWindowLongPtrCompat(IntPtr hWnd, int nIndex)
+        {
+            if (IntPtr.Size == 8)
+            {
+                return GetWindowLongPtr64(hWnd, nIndex).ToInt64();
+            }
+            return (long)GetWindowLong32(hWnd, nIndex);
+        }
+
+        public static void SetWindowLongPtrCompat(IntPtr hWnd, int nIndex, long dwNewLong)
+        {
+            if (IntPtr.Size == 8)
+            {
+                SetWindowLongPtr64(hWnd, nIndex, new IntPtr(dwNewLong));
+            }
+            else
+            {
+                SetWindowLong32(hWnd, nIndex, (int)dwNewLong);
+            }
+        }
+    }
+
+    internal sealed class Program
+    {
+        private static readonly object OutputLock = new object();
+        private static readonly JavaScriptSerializer Json = new JavaScriptSerializer();
+        private static volatile bool _running = true;
+        private static volatile bool _hideRequested = false;
+        private static volatile bool _closeOnExit = false;
+        private static volatile bool _needsLanguagePack = false;
+        private static IntPtr _hwnd = IntPtr.Zero;
+        private static Process _liveCaptionsProcess = null;
+        private static bool _launchedByBridge = false;
+
+        private static readonly HashSet<string> ChromeStrings = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "Live captions",
+            "实时字幕",
+            "Settings",
+            "设置",
+            "Close",
+            "关闭",
+            "Minimize",
+            "最小化",
+            "Ready to caption",
+            "准备就绪，可以生成字幕"
+        };
+
+        private static void Main(string[] args)
+        {
+            Encoding utf8NoBom = new UTF8Encoding(false);
+            Console.InputEncoding = utf8NoBom;
+            Console.OutputEncoding = utf8NoBom;
+
+            for (int i = 0; i < args.Length; i++)
+            {
+                string arg = args[i];
+                if (string.Equals(arg, "--hide", StringComparison.OrdinalIgnoreCase))
+                {
+                    _hideRequested = true;
+                }
+                else if (string.Equals(arg, "--close-on-exit", StringComparison.OrdinalIgnoreCase))
+                {
+                    _closeOnExit = true;
+                }
+            }
+
+            EmitStatus("starting", "正在启动 Windows 11 实时字幕引擎...");
+
+            Thread stdinThread = new Thread(StdinLoop);
+            stdinThread.IsBackground = true;
+            stdinThread.Start();
+
+            try
+            {
+                if (!AttachOrLaunchLiveCaptions())
+                {
+                    EmitStatus("error", "未检测到 Windows 11 LiveCaptions.exe 或无法找到字幕窗口（需 Windows 11 22H2 及以上版本）");
+                    return;
+                }
+
+                RunCaptionLoop();
+            }
+            catch (Exception ex)
+            {
+                EmitStatus("error", string.Format("UIA 桥接异常: {0}", ex.Message));
+            }
+            finally
+            {
+                CleanupOnExit();
+                EmitStatus("stopped", "实时字幕监听已停止");
+            }
+        }
+
+        private static bool AttachOrLaunchLiveCaptions()
+        {
+            Process[] existing = Process.GetProcessesByName("LiveCaptions");
+            if (existing != null && existing.Length > 0)
+            {
+                _liveCaptionsProcess = existing[0];
+                _launchedByBridge = false;
+            }
+            else
+            {
+                string exePath = Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.System),
+                    "LiveCaptions.exe"
+                );
+                if (!File.Exists(exePath))
+                {
+                    return false;
+                }
+
+                ProcessStartInfo psi = new ProcessStartInfo(exePath);
+                psi.UseShellExecute = true;
+                _liveCaptionsProcess = Process.Start(psi);
+                _launchedByBridge = true;
+            }
+
+            DateTime deadline = DateTime.UtcNow.AddSeconds(10);
+            while (_running && DateTime.UtcNow < deadline)
+            {
+                IntPtr found = NativeMethods.FindWindow("LiveCaptionsDesktopWindow", null);
+                if (found != IntPtr.Zero && NativeMethods.IsWindow(found))
+                {
+                    _hwnd = found;
+                    break;
+                }
+                Thread.Sleep(150);
+            }
+
+            return _hwnd != IntPtr.Zero && NativeMethods.IsWindow(_hwnd);
+        }
+
+        private static void RunCaptionLoop()
+        {
+            AutomationElement root = null;
+            AutomationElement cachedTextEl = null;
+            string lastText = string.Empty;
+            bool wasHidden = false;
+            DateTime lastSetupCheck = DateTime.MinValue;
+            bool reportedListening = false;
+
+            while (_running)
+            {
+                if (_hwnd == IntPtr.Zero || !NativeMethods.IsWindow(_hwnd))
+                {
+                    // Try re-find in case window recreated
+                    IntPtr refound = NativeMethods.FindWindow("LiveCaptionsDesktopWindow", null);
+                    if (refound != IntPtr.Zero && NativeMethods.IsWindow(refound))
+                    {
+                        _hwnd = refound;
+                        root = null;
+                        cachedTextEl = null;
+                    }
+                    else
+                    {
+                        if (_liveCaptionsProcess != null && _liveCaptionsProcess.HasExited)
+                        {
+                            EmitStatus("error", "系统 LiveCaptions 进程已退出");
+                            break;
+                        }
+                        Thread.Sleep(250);
+                        continue;
+                    }
+                }
+
+                if (root == null)
+                {
+                    try
+                    {
+                        root = AutomationElement.FromHandle(_hwnd);
+                    }
+                    catch
+                    {
+                        root = null;
+                    }
+                }
+
+                if (root != null && (DateTime.UtcNow - lastSetupCheck).TotalMilliseconds >= 1000)
+                {
+                    lastSetupCheck = DateTime.UtcNow;
+                    bool needsPack = DetectNeedsLanguagePack(root);
+                    if (needsPack != _needsLanguagePack)
+                    {
+                        _needsLanguagePack = needsPack;
+                        if (needsPack)
+                        {
+                            reportedListening = false;
+                            ShowNativeWindow(_hwnd);
+                            wasHidden = false;
+                            EmitStatus("needs_language_pack", "系统 LiveCaptions 尚未下载语音包，请在弹出的系统窗口中点击“下载”后即可自动识别");
+                        }
+                        else
+                        {
+                            EmitStatus("listening", "语音识别监听中");
+                            reportedListening = true;
+                        }
+                    }
+                    else if (!needsPack && !reportedListening)
+                    {
+                        EmitStatus("listening", "语音识别监听中");
+                        reportedListening = true;
+                    }
+                }
+
+                if (!_needsLanguagePack)
+                {
+                    if (_hideRequested)
+                    {
+                        if (!wasHidden || !NativeMethods.IsIconic(_hwnd))
+                        {
+                            HideNativeWindow(_hwnd);
+                            wasHidden = true;
+                        }
+                    }
+                    else if (wasHidden)
+                    {
+                        ShowNativeWindow(_hwnd);
+                        wasHidden = false;
+                    }
+                }
+
+                if (root != null && !_needsLanguagePack)
+                {
+                    string currentText = ReadCaptionText(root, ref cachedTextEl);
+                    if (currentText != null)
+                    {
+                        string normalized = currentText.Trim();
+                        if (!string.Equals(normalized, lastText, StringComparison.Ordinal))
+                        {
+                            lastText = normalized;
+                            if (normalized.Length > 0 && !ChromeStrings.Contains(normalized))
+                            {
+                                EmitCaption(normalized);
+                            }
+                        }
+                    }
+                }
+
+                Thread.Sleep(120);
+            }
+        }
+
+        private static bool DetectNeedsLanguagePack(AutomationElement root)
+        {
+            try
+            {
+                Condition btnCond = new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Button);
+                AutomationElementCollection buttons = root.FindAll(TreeScope.Descendants, btnCond);
+                if (buttons != null)
+                {
+                    for (int i = 0; i < buttons.Count; i++)
+                    {
+                        AutomationElement btn = buttons[i];
+                        string name = string.Empty;
+                        try { name = btn.Current.Name ?? string.Empty; } catch { }
+                        if (name.IndexOf("Download", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                            name.IndexOf("下载", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                            name.IndexOf("Get started", StringComparison.OrdinalIgnoreCase) >= 0)
+                        {
+                            return true;
+                        }
+                    }
+                }
+            }
+            catch
+            {
+            }
+            return false;
+        }
+
+        private static string ReadCaptionText(AutomationElement root, ref AutomationElement cached)
+        {
+            if (cached != null)
+            {
+                try
+                {
+                    string cachedText = ExtractElementText(cached);
+                    if (cachedText != null)
+                    {
+                        return cachedText;
+                    }
+                }
+                catch
+                {
+                    cached = null;
+                }
+            }
+
+            try
+            {
+                Condition idCond = new PropertyCondition(AutomationElement.AutomationIdProperty, "CaptionsTextBlock");
+                AutomationElement direct = root.FindFirst(TreeScope.Descendants, idCond);
+                if (direct != null)
+                {
+                    cached = direct;
+                    return ExtractElementText(direct);
+                }
+            }
+            catch
+            {
+            }
+
+            try
+            {
+                Condition textCond = new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Text);
+                AutomationElementCollection items = root.FindAll(TreeScope.Descendants, textCond);
+                AutomationElement best = null;
+                string bestText = string.Empty;
+                if (items != null)
+                {
+                    for (int i = 0; i < items.Count; i++)
+                    {
+                        AutomationElement el = items[i];
+                        string t = ExtractElementText(el);
+                        if (string.IsNullOrWhiteSpace(t)) continue;
+                        string trimmed = t.Trim();
+                        if (ChromeStrings.Contains(trimmed)) continue;
+                        if (trimmed.Length > bestText.Length)
+                        {
+                            bestText = trimmed;
+                            best = el;
+                        }
+                    }
+                }
+                if (best != null)
+                {
+                    cached = best;
+                    return bestText;
+                }
+            }
+            catch
+            {
+            }
+
+            return null;
+        }
+
+        private static string ExtractElementText(AutomationElement el)
+        {
+            if (el == null) return null;
+            string name = el.Current.Name;
+            if (!string.IsNullOrEmpty(name))
+            {
+                return name;
+            }
+            object patternObj;
+            if (el.TryGetCurrentPattern(TextPattern.Pattern, out patternObj))
+            {
+                TextPattern tp = patternObj as TextPattern;
+                if (tp != null && tp.DocumentRange != null)
+                {
+                    return tp.DocumentRange.GetText(-1);
+                }
+            }
+            return string.Empty;
+        }
+
+        private static void HideNativeWindow(IntPtr hwnd)
+        {
+            if (hwnd == IntPtr.Zero || !NativeMethods.IsWindow(hwnd)) return;
+            try
+            {
+                long exStyle = NativeMethods.GetWindowLongPtrCompat(hwnd, NativeMethods.GWL_EXSTYLE);
+                exStyle = (exStyle | NativeMethods.WS_EX_TOOLWINDOW) & ~NativeMethods.WS_EX_APPWINDOW;
+                NativeMethods.SetWindowLongPtrCompat(hwnd, NativeMethods.GWL_EXSTYLE, exStyle);
+                NativeMethods.ShowWindow(hwnd, NativeMethods.SW_MINIMIZE);
+            }
+            catch
+            {
+            }
+        }
+
+        private static void ShowNativeWindow(IntPtr hwnd)
+        {
+            if (hwnd == IntPtr.Zero || !NativeMethods.IsWindow(hwnd)) return;
+            try
+            {
+                long exStyle = NativeMethods.GetWindowLongPtrCompat(hwnd, NativeMethods.GWL_EXSTYLE);
+                exStyle = (exStyle & ~NativeMethods.WS_EX_TOOLWINDOW) | NativeMethods.WS_EX_APPWINDOW;
+                NativeMethods.SetWindowLongPtrCompat(hwnd, NativeMethods.GWL_EXSTYLE, exStyle);
+                NativeMethods.ShowWindow(hwnd, NativeMethods.SW_RESTORE);
+                NativeMethods.SetForegroundWindow(hwnd);
+            }
+            catch
+            {
+            }
+        }
+
+        private static void StdinLoop()
+        {
+            try
+            {
+                string line;
+                while (_running && (line = Console.ReadLine()) != null)
+                {
+                    line = line.Trim();
+                    if (line.Length == 0) continue;
+
+                    Dictionary<string, object> msg = null;
+                    try
+                    {
+                        msg = Json.DeserializeObject(line) as Dictionary<string, object>;
+                    }
+                    catch
+                    {
+                        msg = null;
+                    }
+
+                    if (msg == null || !msg.ContainsKey("cmd")) continue;
+                    string cmd = Convert.ToString(msg["cmd"]);
+                    if (string.Equals(cmd, "hide", StringComparison.OrdinalIgnoreCase))
+                    {
+                        _hideRequested = true;
+                        if (_hwnd != IntPtr.Zero && !_needsLanguagePack)
+                        {
+                            HideNativeWindow(_hwnd);
+                        }
+                        EmitStatus("command_ok", "已隐藏原生字幕窗口");
+                    }
+                    else if (string.Equals(cmd, "show", StringComparison.OrdinalIgnoreCase))
+                    {
+                        _hideRequested = false;
+                        if (_hwnd != IntPtr.Zero)
+                        {
+                            ShowNativeWindow(_hwnd);
+                        }
+                        EmitStatus("command_ok", "已显示原生字幕窗口");
+                    }
+                    else if (string.Equals(cmd, "ping", StringComparison.OrdinalIgnoreCase))
+                    {
+                        EmitStatus("pong", "ok");
+                    }
+                    else if (string.Equals(cmd, "stop", StringComparison.OrdinalIgnoreCase))
+                    {
+                        _running = false;
+                        break;
+                    }
+                }
+            }
+            catch
+            {
+            }
+            finally
+            {
+                _running = false;
+            }
+        }
+
+        private static void CleanupOnExit()
+        {
+            if (_closeOnExit)
+            {
+                try
+                {
+                    Process[] procs = Process.GetProcessesByName("LiveCaptions");
+                    for (int i = 0; i < procs.Length; i++)
+                    {
+                        try
+                        {
+                            if (!procs[i].HasExited)
+                            {
+                                procs[i].Kill();
+                            }
+                        }
+                        catch
+                        {
+                        }
+                    }
+                }
+                catch
+                {
+                }
+            }
+            else if (_launchedByBridge && _hwnd != IntPtr.Zero && NativeMethods.IsWindow(_hwnd))
+            {
+                ShowNativeWindow(_hwnd);
+            }
+        }
+
+        private static long NowEpochMs()
+        {
+            DateTime epoch = new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+            return (long)(DateTime.UtcNow - epoch).TotalMilliseconds;
+        }
+
+        private static void EmitStatus(string state, string message)
+        {
+            Dictionary<string, object> payload = new Dictionary<string, object>();
+            payload["type"] = "status";
+            payload["state"] = state;
+            payload["message"] = message;
+            payload["ts"] = NowEpochMs();
+            WriteJsonLine(payload);
+        }
+
+        private static void EmitCaption(string text)
+        {
+            Dictionary<string, object> payload = new Dictionary<string, object>();
+            payload["type"] = "caption";
+            payload["text"] = text;
+            payload["ts"] = NowEpochMs();
+            WriteJsonLine(payload);
+        }
+
+        private static void WriteJsonLine(object obj)
+        {
+            string json = Json.Serialize(obj);
+            lock (OutputLock)
+            {
+                Console.WriteLine(json);
+                Console.Out.Flush();
+            }
+        }
+    }
+}
