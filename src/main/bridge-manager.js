@@ -39,7 +39,7 @@ class BridgeManager extends EventEmitter {
     };
   }
 
-  start({ hideNativeWindow = true, closeNativeOnExit = true } = {}) {
+  start({ hideNativeWindow = true, closeNativeOnExit = true, sourceLang = 'en-US' } = {}) {
     if (this.proc) {
       return Promise.resolve(this.getStatus());
     }
@@ -54,6 +54,9 @@ class BridgeManager extends EventEmitter {
     const args = [];
     if (hideNativeWindow) args.push('--hide');
     if (closeNativeOnExit) args.push('--close-on-exit');
+    if (sourceLang) {
+      args.push('--lang', String(sourceLang));
+    }
 
     return new Promise((resolve, reject) => {
       let settled = false;

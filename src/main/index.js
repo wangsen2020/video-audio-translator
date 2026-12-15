@@ -307,7 +307,8 @@ async function startListening() {
   try {
     await bridgeManager.start({
       hideNativeWindow: cfg.hideNativeWindow,
-      closeNativeOnExit: cfg.closeNativeOnExit
+      closeNativeOnExit: cfg.closeNativeOnExit,
+      sourceLang: cfg.sourceLang
     });
   } catch (err) {
     sendToAllWindows('vat:toast', { text: err.message });
@@ -387,7 +388,7 @@ function handleCaptionEvent(msg) {
 
 function registerIpc() {
   ipcMain.handle('vat:get-config', () => configStore.get());
-  ipcMain.handle('vat:update-config', (_event, patch) => {
+  ipcMain.handle('vat:update-config', async (_event, patch) => {
     const prev = configStore.get();
     const updated = configStore.update(patch);
     if (prev.locked !== updated.locked) {
@@ -395,6 +396,10 @@ function registerIpc() {
     }
     if (prev.hideNativeWindow !== updated.hideNativeWindow && bridgeManager.isRunning()) {
       bridgeManager.sendCommand(updated.hideNativeWindow ? 'hide' : 'show');
+    }
+    if (prev.sourceLang !== updated.sourceLang && bridgeManager.isRunning()) {
+      await stopListening();
+      await startListening();
     }
     if (JSON.stringify(prev.shortcuts) !== JSON.stringify(updated.shortcuts)) {
       registerShortcuts();

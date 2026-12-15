@@ -20,6 +20,7 @@ const rngTextOpacity = document.getElementById('rng-text-opacity');
 const valTextOpacity = document.getElementById('val-text-opacity');
 const numAutoHide = document.getElementById('num-autohide');
 
+const selSourceLang = document.getElementById('sel-source-lang');
 const selProvider = document.getElementById('sel-provider');
 const selTargetLang = document.getElementById('sel-target-lang');
 const openaiFields = document.getElementById('openai-fields');
@@ -73,6 +74,7 @@ function applyConfig(cfg) {
   valTextOpacity.textContent = `${Math.round(cfg.textOpacity * 100)}%`;
   numAutoHide.value = String(cfg.autoHideSeconds);
 
+  selSourceLang.value = cfg.sourceLang || 'en-US';
   selProvider.value = cfg.translator.provider;
   selTargetLang.value = cfg.translator.targetLang;
   inpOpenaiUrl.value = cfg.translator.openaiBaseUrl || '';
@@ -201,6 +203,10 @@ rngTextOpacity.addEventListener('input', () => {
 
 numAutoHide.addEventListener('change', () => {
   patchConfig({ autoHideSeconds: Number(numAutoHide.value) });
+});
+
+selSourceLang.addEventListener('change', () => {
+  patchConfig({ sourceLang: selSourceLang.value });
 });
 
 selProvider.addEventListener('change', () => {
