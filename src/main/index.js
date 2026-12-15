@@ -368,15 +368,80 @@ function trimCommittedLinesToBufferCap() {
   }
 }
 
-function handleCaptionEvent(msg) {
-  const cfg = configStore.get();
-  const parsed = captionPipeline.push(msg.text || '');
-  if (!parsed.changed) return;
+function translateCommittedLine(lineObj, cfg) {
+  const lineId = lineObj.id;
+  translationService
+    .translateDirect(lineObj.original, cfg.translator)
+    .then((res) => {
+      const target = committedLines.find((l) => l.id === lineId);
+      if (!target) return;
+      target.translated = res.text;
+      target.providerUsed = res.providerUsed;
+      target.translating = false;
+      latestCaptionState = {
+        original: target.original,
+        translated: target.translated,
+        providerUsed: target.providerUsed,
+        ts: Date.now()
+      };
+      sendToAllWindows('vat:caption-line-update', {
+        id: lineId,
+        original: target.original,
+        translated: target.translated,
+        providerUsed: target.providerUsed,
+        translating: false
+      });
+    })
+    .catch((err) => {
+      const target = committedLines.find((l) => l.id === lineId);
+      if (!target) return;
+      target.translated = `[翻译暂不可用: ${err.message}]`;
+      target.providerUsed = 'error';
+      target.translating = false;
+      sendToAllWindows('vat:caption-line-update', {
+        id: lineId,
+        original: target.original,
+        translated: target.translated,
+        providerUsed: 'error',
+        translating: false
+      });
+    });
+}
 
+function applyPipelineBatch(parsed, cfg) {
   const isOriginalOnly = cfg.displayMode === 'original';
+  const isSentenceMode = cfg.translationTiming !== 'realtime';
   const newlyCommitted = Array.isArray(parsed.newlyCommitted) ? parsed.newlyCommitted : [];
+  const revisedSentences = Array.isArray(parsed.revisedSentences) ? parsed.revisedSentences : [];
 
-  // 1. Append newly completed sentences as permanent locked lines and translate each independently
+  // 1. Apply in-place revisions to recently committed sentences (prevents duplicate stacked lines)
+  for (const rev of revisedSentences) {
+    let target = null;
+    for (let i = committedLines.length - 1; i >= 0; i--) {
+      if (committedLines[i].original === rev.previousText) {
+        target = committedLines[i];
+        break;
+      }
+    }
+    if (target) {
+      target.original = rev.text;
+      if (!isOriginalOnly) {
+        target.translating = true;
+        translateCommittedLine(target, cfg);
+      }
+      sendToAllWindows('vat:caption-line-update', {
+        id: target.id,
+        original: target.original,
+        translated: target.translated,
+        providerUsed: target.providerUsed,
+        translating: target.translating
+      });
+    } else {
+      newlyCommitted.push(rev.text);
+    }
+  }
+
+  // 2. Append newly completed sentences as permanent locked lines
   for (const sentence of newlyCommitted) {
     const lineId = nextLineId++;
     const lineObj = {
@@ -391,42 +456,7 @@ function handleCaptionEvent(msg) {
     trimCommittedLinesToBufferCap();
 
     if (!isOriginalOnly) {
-      translationService
-        .translateDirect(sentence, cfg.translator)
-        .then((res) => {
-          const target = committedLines.find((l) => l.id === lineId);
-          if (!target) return;
-          target.translated = res.text;
-          target.providerUsed = res.providerUsed;
-          target.translating = false;
-          latestCaptionState = {
-            original: target.original,
-            translated: target.translated,
-            providerUsed: target.providerUsed,
-            ts: Date.now()
-          };
-          sendToAllWindows('vat:caption-line-update', {
-            id: lineId,
-            original: target.original,
-            translated: target.translated,
-            providerUsed: target.providerUsed,
-            translating: false
-          });
-        })
-        .catch((err) => {
-          const target = committedLines.find((l) => l.id === lineId);
-          if (!target) return;
-          target.translated = `[翻译暂不可用: ${err.message}]`;
-          target.providerUsed = 'error';
-          target.translating = false;
-          sendToAllWindows('vat:caption-line-update', {
-            id: lineId,
-            original: target.original,
-            translated: target.translated,
-            providerUsed: 'error',
-            translating: false
-          });
-        });
+      translateCommittedLine(lineObj, cfg);
     } else {
       latestCaptionState = {
         original: sentence,
@@ -437,9 +467,20 @@ function handleCaptionEvent(msg) {
     }
   }
 
-  // 2. Handle active in-progress utterance separately (750ms throttle, skip tiny <6 char fragments)
+  // 3. Handle active in-progress utterance
   if (!parsed.active) {
     activeLine = null;
+  } else if (isSentenceMode) {
+    // In sentence-completion mode, never translate mid-sentence fragments and never show '...' in Chinese-only mode
+    if (cfg.displayMode === 'translated') {
+      activeLine = null;
+    } else {
+      activeLine = {
+        original: parsed.active,
+        translated: '',
+        translating: false
+      };
+    }
   } else {
     const prevActiveTranslated = activeLine && activeLine.translated ? activeLine.translated : '';
     activeLine = {
@@ -454,10 +495,7 @@ function handleCaptionEvent(msg) {
         cfg.translator,
         false,
         (res) => {
-          if (!activeLine || activeLine.original !== parsed.active) {
-            // Even if activeLine grew slightly since dispatch, update text smoothly while still active
-            if (!activeLine) return;
-          }
+          if (!activeLine) return;
           activeLine = {
             original: activeLine.original,
             translated: res.text,
@@ -474,9 +512,7 @@ function handleCaptionEvent(msg) {
             activeLine
           });
         },
-        () => {
-          // Keep previous partial translation on transient active error to avoid flicker
-        }
+        () => {}
       );
     }
   }
@@ -485,6 +521,13 @@ function handleCaptionEvent(msg) {
     committedLines,
     activeLine
   });
+}
+
+function handleCaptionEvent(msg) {
+  const cfg = configStore.get();
+  const parsed = captionPipeline.push(msg.text || '');
+  if (!parsed.changed) return;
+  applyPipelineBatch(parsed, cfg);
 }
 
 function registerIpc() {
@@ -564,6 +607,7 @@ app.on('before-quit', async (e) => {
   isQuitting = true;
   e.preventDefault();
   globalShortcut.unregisterAll();
+  if (captionPipeline) captionPipeline.dispose();
   if (translationService) translationService.dispose();
   if (activeTranslationService) activeTranslationService.dispose();
   if (bridgeManager) {
@@ -581,7 +625,14 @@ app.whenReady().then(async () => {
   configStore = new ConfigStore(configDir);
   const cfg = configStore.load();
 
-  captionPipeline = new CaptionPipeline();
+  captionPipeline = new CaptionPipeline({
+    settleMs: cfg.sentenceSettleMs,
+    speechPauseMs: cfg.speechPauseMs,
+    pauseMs: cfg.speechPauseMs,
+    onAsyncCommit: (batch) => {
+      applyPipelineBatch(batch, configStore.get());
+    }
+  });
   translationService = new TranslationService({
     fetchImpl: (url, init) => net.fetch(url, init),
     throttleMs: 0

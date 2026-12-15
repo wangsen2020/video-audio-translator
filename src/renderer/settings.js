@@ -23,6 +23,7 @@ const numAutoHide = document.getElementById('num-autohide');
 
 const selSourceLang = document.getElementById('sel-source-lang');
 const selProvider = document.getElementById('sel-provider');
+const selTranslationTiming = document.getElementById('sel-translation-timing');
 const selTargetLang = document.getElementById('sel-target-lang');
 const openaiFields = document.getElementById('openai-fields');
 const deeplFields = document.getElementById('deepl-fields');
@@ -78,6 +79,7 @@ function applyConfig(cfg) {
 
   selSourceLang.value = cfg.sourceLang || 'en-US';
   selProvider.value = cfg.translator.provider;
+  selTranslationTiming.value = cfg.translationTiming || 'sentence';
   selTargetLang.value = cfg.translator.targetLang;
   inpOpenaiUrl.value = cfg.translator.openaiBaseUrl || '';
   inpOpenaiModel.value = cfg.translator.openaiModel || '';
@@ -218,6 +220,10 @@ selSourceLang.addEventListener('change', () => {
 selProvider.addEventListener('change', () => {
   syncProviderVisibility(selProvider.value);
   patchConfig({ translator: { provider: selProvider.value } });
+});
+
+selTranslationTiming.addEventListener('change', () => {
+  patchConfig({ translationTiming: selTranslationTiming.value });
 });
 
 selTargetLang.addEventListener('change', () => {

@@ -10,6 +10,9 @@ const DEFAULT_CONFIG = Object.freeze({
   closeNativeOnExit: true,
   sourceLang: 'en-US',
   displayMode: 'bilingual', // 'bilingual' | 'translated' | 'original'
+  translationTiming: 'sentence', // 'sentence' | 'realtime'
+  sentenceSettleMs: 300,
+  speechPauseMs: 1400,
   theme: 'netease-dark', // 'netease-dark' | 'qq-green' | 'pure-white' | 'cinema-gold'
   fontSize: 20,
   originalFontSize: 15,
@@ -42,6 +45,7 @@ const DEFAULT_CONFIG = Object.freeze({
 });
 
 const VALID_DISPLAY_MODES = new Set(['bilingual', 'translated', 'original']);
+const VALID_TRANSLATION_TIMINGS = new Set(['sentence', 'realtime']);
 const VALID_THEMES = new Set(['netease-dark', 'qq-green', 'pure-white', 'cinema-gold']);
 const VALID_PROVIDERS = new Set(['auto', 'edge', 'google', 'openai', 'deepl']);
 
@@ -64,6 +68,9 @@ function normalizeConfig(raw) {
   if (typeof raw.closeNativeOnExit === 'boolean') base.closeNativeOnExit = raw.closeNativeOnExit;
   if (typeof raw.sourceLang === 'string' && raw.sourceLang.trim()) base.sourceLang = raw.sourceLang.trim();
   if (VALID_DISPLAY_MODES.has(raw.displayMode)) base.displayMode = raw.displayMode;
+  if (VALID_TRANSLATION_TIMINGS.has(raw.translationTiming)) base.translationTiming = raw.translationTiming;
+  base.sentenceSettleMs = Math.round(clampNumber(raw.sentenceSettleMs, 100, 1000, base.sentenceSettleMs));
+  base.speechPauseMs = Math.round(clampNumber(raw.speechPauseMs, 600, 5000, base.speechPauseMs));
   if (VALID_THEMES.has(raw.theme)) base.theme = raw.theme;
 
   base.fontSize = Math.round(clampNumber(raw.fontSize, 16, 52, base.fontSize));
