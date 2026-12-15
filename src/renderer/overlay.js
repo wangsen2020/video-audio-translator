@@ -222,4 +222,7 @@ window.vatApi.onDemoPreview((payload) => {
   const [cfg, st] = await Promise.all([window.vatApi.getConfig(), window.vatApi.getState()]);
   applyConfig(cfg);
   applyState(st);
+  if (st && st.latestCaption && (st.latestCaption.translated || st.latestCaption.original)) {
+    renderCaption(st.latestCaption);
+  }
 })();
