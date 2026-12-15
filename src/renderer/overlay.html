@@ -19,9 +19,10 @@
           <span id="listen-spinner" class="btn-spinner hidden" aria-hidden="true"></span>
           <span id="listen-label">开启监听</span>
         </button>
-        <button id="btn-mode" class="tb-btn" type="button" title="切换显示模式">双语</button>
+        <button id="btn-mode" class="tb-btn" type="button" title="切换显示模式">仅中文</button>
         <button id="btn-font-dec" class="tb-btn tb-btn-square" type="button" title="减小字号">A-</button>
         <button id="btn-font-inc" class="tb-btn tb-btn-square" type="button" title="增大字号">A+</button>
+        <button id="btn-clear" class="tb-btn" type="button" title="清空当前历史字幕">清空</button>
         <button id="btn-lock" class="tb-btn" type="button" title="锁定后鼠标可直接点穿操作下方视频">穿透</button>
         <button id="btn-settings" class="tb-btn" type="button" title="打开设置面板">设置</button>
         <button id="btn-hide" class="tb-btn" type="button" title="隐藏字幕 (Alt+L 恢复)">隐藏</button>
@@ -31,11 +32,15 @@
     <div id="toast-banner" class="toast-banner hidden" role="status" aria-live="polite"></div>
 
     <div id="lyric-stage" class="lyric-stage" aria-live="polite">
-      <div id="original-line" class="lyric-original">
-        Ready to translate live video &amp; audio speech in real time.
-      </div>
-      <div id="translated-line" class="lyric-translated">
-        点击「开启监听」或播放任意英文视频，实时中文字幕将如桌面歌词般浮现
+      <div id="lyric-list" class="lyric-list mode-bilingual">
+        <div id="placeholder-line" class="lyric-item lyric-placeholder">
+          <div class="lyric-original">Ready to translate live video &amp; audio speech in real time.</div>
+          <div class="lyric-translated">点击「开启监听」或播放任意英文视频，实时中文字幕将如桌面歌词般浮现</div>
+        </div>
+        <div id="active-line" class="lyric-item is-active hidden">
+          <div id="active-original" class="lyric-original"></div>
+          <div id="active-translated" class="lyric-translated"></div>
+        </div>
       </div>
     </div>
   </div>

@@ -11,18 +11,21 @@ test('ConfigStore creates, updates, and reloads config atomically', () => {
     const store = new ConfigStore(dir);
     const initial = store.load();
     assert.equal(initial.theme, DEFAULT_CONFIG.theme);
-    assert.equal(initial.fontSize, 26);
+    assert.equal(initial.fontSize, 20);
+    assert.equal(initial.maxHistoryLines, 10);
     assert.equal(initial.sourceLang, 'en-US');
 
     const updated = store.update({
       theme: 'qq-green',
       fontSize: 34,
+      maxHistoryLines: 14,
       sourceLang: 'ja-JP',
       bounds: { x: 120, y: 500, width: 900, height: 180 },
       translator: { provider: 'deepl', deeplApiKey: 'abc:fx' }
     });
     assert.equal(updated.theme, 'qq-green');
     assert.equal(updated.fontSize, 34);
+    assert.equal(updated.maxHistoryLines, 14);
     assert.equal(updated.sourceLang, 'ja-JP');
     assert.equal(updated.translator.provider, 'deepl');
     assert.equal(updated.translator.deeplApiKey, 'abc:fx');
