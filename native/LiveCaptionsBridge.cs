@@ -239,11 +239,13 @@ namespace LiveCaptionsBridge
         private static void RunCaptionLoop()
         {
             AutomationElement root = null;
-            AutomationElement cachedTextEl = null;
             string lastText = string.Empty;
             bool wasHidden = false;
+            DateTime attachTime = DateTime.UtcNow;
             DateTime lastSetupCheck = DateTime.MinValue;
+            DateTime lastWindowRefresh = DateTime.UtcNow;
             bool reportedListening = false;
+            bool uiReadyToHide = false;
 
             while (_running)
             {
@@ -255,7 +257,9 @@ namespace LiveCaptionsBridge
                     {
                         _hwnd = refound;
                         root = null;
-                        cachedTextEl = null;
+                        attachTime = DateTime.UtcNow;
+                        uiReadyToHide = false;
+                        wasHidden = false;
                     }
                     else
                     {
@@ -269,6 +273,18 @@ namespace LiveCaptionsBridge
                     }
                 }
 
+                if ((DateTime.UtcNow - lastWindowRefresh).TotalMilliseconds >= 2000)
+                {
+                    lastWindowRefresh = DateTime.UtcNow;
+                    IntPtr currentHwnd = NativeMethods.FindWindow("LiveCaptionsDesktopWindow", null);
+                    if (currentHwnd != IntPtr.Zero && currentHwnd != _hwnd && NativeMethods.IsWindow(currentHwnd))
+                    {
+                        _hwnd = currentHwnd;
+                        root = null;
+                        wasHidden = false;
+                    }
+                }
+
                 if (root == null)
                 {
                     try
@@ -278,6 +294,14 @@ namespace LiveCaptionsBridge
                     catch
                     {
                         root = null;
+                    }
+                }
+
+                if (root != null && !uiReadyToHide)
+                {
+                    if (HasCaptionContainer(root) || (DateTime.UtcNow - attachTime).TotalMilliseconds >= 1200)
+                    {
+                        uiReadyToHide = true;
                     }
                 }
 
@@ -308,7 +332,7 @@ namespace LiveCaptionsBridge
                     }
                 }
 
-                if (!_needsLanguagePack)
+                if (!_needsLanguagePack && uiReadyToHide)
                 {
                     if (_hideRequested)
                     {
@@ -327,7 +351,23 @@ namespace LiveCaptionsBridge
 
                 if (root != null && !_needsLanguagePack)
                 {
-                    string currentText = ReadCaptionText(root, ref cachedTextEl);
+                    string currentText = ReadCaptionText(root);
+                    if (string.IsNullOrEmpty(currentText))
+                    {
+                        // Refresh root if tree went stale or empty
+                        try
+                        {
+                            IntPtr checkHwnd = NativeMethods.FindWindow("LiveCaptionsDesktopWindow", null);
+                            if (checkHwnd != IntPtr.Zero && NativeMethods.IsWindow(checkHwnd))
+                            {
+                                _hwnd = checkHwnd;
+                                root = AutomationElement.FromHandle(_hwnd);
+                            }
+                        }
+                        catch
+                        {
+                        }
+                    }
                     if (currentText != null)
                     {
                         string normalized = currentText.Trim();
@@ -414,23 +454,25 @@ namespace LiveCaptionsBridge
             return false;
         }
 
-        private static string ReadCaptionText(AutomationElement root, ref AutomationElement cached)
+        private static bool HasCaptionContainer(AutomationElement root)
         {
-            if (cached != null)
+            if (root == null) return false;
+            try
             {
-                try
-                {
-                    string cachedText = ExtractElementText(cached);
-                    if (cachedText != null)
-                    {
-                        return cachedText;
-                    }
-                }
-                catch
-                {
-                    cached = null;
-                }
+                Condition idCond = new PropertyCondition(AutomationElement.AutomationIdProperty, "CaptionsTextBlock");
+                if (root.FindFirst(TreeScope.Descendants, idCond) != null) return true;
+                Condition svCond = new PropertyCondition(AutomationElement.AutomationIdProperty, "CaptionsScrollViewer");
+                if (root.FindFirst(TreeScope.Descendants, svCond) != null) return true;
             }
+            catch
+            {
+            }
+            return false;
+        }
+
+        private static string ReadCaptionText(AutomationElement root)
+        {
+            if (root == null) return null;
 
             try
             {
@@ -438,8 +480,28 @@ namespace LiveCaptionsBridge
                 AutomationElement direct = root.FindFirst(TreeScope.Descendants, idCond);
                 if (direct != null)
                 {
-                    cached = direct;
-                    return ExtractElementText(direct);
+                    string directText = ExtractElementText(direct);
+                    if (!string.IsNullOrWhiteSpace(directText))
+                    {
+                        return directText;
+                    }
+                }
+            }
+            catch
+            {
+            }
+
+            try
+            {
+                Condition svCond = new PropertyCondition(AutomationElement.AutomationIdProperty, "CaptionsScrollViewer");
+                AutomationElement sv = root.FindFirst(TreeScope.Descendants, svCond);
+                if (sv != null)
+                {
+                    string svText = ExtractElementText(sv);
+                    if (!string.IsNullOrWhiteSpace(svText))
+                    {
+                        return svText;
+                    }
                 }
             }
             catch
@@ -450,27 +512,23 @@ namespace LiveCaptionsBridge
             {
                 Condition textCond = new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Text);
                 AutomationElementCollection items = root.FindAll(TreeScope.Descendants, textCond);
-                AutomationElement best = null;
                 string bestText = string.Empty;
                 if (items != null)
                 {
                     for (int i = 0; i < items.Count; i++)
                     {
-                        AutomationElement el = items[i];
-                        string t = ExtractElementText(el);
+                        string t = ExtractElementText(items[i]);
                         if (string.IsNullOrWhiteSpace(t)) continue;
                         string trimmed = t.Trim();
                         if (ChromeStrings.Contains(trimmed)) continue;
                         if (trimmed.Length > bestText.Length)
                         {
                             bestText = trimmed;
-                            best = el;
                         }
                     }
                 }
-                if (best != null)
+                if (bestText.Length > 0)
                 {
-                    cached = best;
                     return bestText;
                 }
             }

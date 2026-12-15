@@ -7,7 +7,8 @@ const {
   ipcMain,
   globalShortcut,
   screen,
-  nativeImage
+  nativeImage,
+  net
 } = require('electron');
 const { ConfigStore, clampBounds } = require('../core/config-store');
 const { CaptionPipeline } = require('../core/caption-pipeline');
@@ -85,7 +86,8 @@ function getRuntimeState() {
     recognitionLang: bridgeStatus.recognitionLang || '',
     visible: overlayVisible,
     locked: cfg ? cfg.locked : false,
-    demoPreview: demoPreviewEnabled
+    demoPreview: demoPreviewEnabled,
+    latestCaption: latestCaptionState.original ? latestCaptionState : null
   };
 }
 
@@ -155,6 +157,14 @@ function createOverlayWindow() {
   applyOverlayLockState(cfg.locked);
 
   overlayWin.loadFile(path.join(__dirname, '..', 'renderer', 'overlay.html'));
+  overlayWin.webContents.on('did-finish-load', () => {
+    if (overlayWin && !overlayWin.isDestroyed() && latestCaptionState.original) {
+      overlayWin.webContents.send('vat:caption', {
+        ...latestCaptionState,
+        translating: false
+      });
+    }
+  });
 
   const scheduleBoundsSave = () => {
     if (!overlayWin || overlayWin.isDestroyed()) return;
@@ -329,7 +339,7 @@ async function stopListening() {
 function handleCaptionEvent(msg) {
   const cfg = configStore.get();
   const parsed = captionPipeline.push(msg.text || '');
-  if (!parsed.changed && !parsed.displayOriginal) return;
+  if (!parsed.changed) return;
 
   const original = parsed.displayOriginal || parsed.committed || '';
   if (!original) return;
@@ -473,7 +483,9 @@ app.whenReady().then(async () => {
   const cfg = configStore.load();
 
   captionPipeline = new CaptionPipeline();
-  translationService = new TranslationService();
+  translationService = new TranslationService({
+    fetchImpl: (url, init) => net.fetch(url, init)
+  });
   bridgeManager = new BridgeManager();
 
   bridgeManager.on('status', (st) => {
