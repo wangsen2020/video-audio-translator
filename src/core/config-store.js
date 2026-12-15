@@ -33,7 +33,7 @@ const DEFAULT_CONFIG = Object.freeze({
     targetLang: 'zh-Hans',
     openaiBaseUrl: 'http://127.0.0.1:11434/v1',
     openaiApiKey: '',
-    openaiModel: 'qwen2.5:7b',
+    openaiModel: 'qwen3:8b-local',
     openaiPrompt: DEFAULT_OPENAI_PROMPT,
     deeplApiKey: ''
   }
